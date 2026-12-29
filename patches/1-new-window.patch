@@ -1,0 +1,2732 @@
+diff --git a/apps/desktop/src/app/DesktopClerk.test.ts b/apps/desktop/src/app/DesktopClerk.test.ts
+index 006e424cece..0b1a03e95cd 100644
+--- a/apps/desktop/src/app/DesktopClerk.test.ts
++++ b/apps/desktop/src/app/DesktopClerk.test.ts
+@@ -213,7 +213,7 @@ describe("DesktopClerk", () => {
+           }),
+       } as unknown as ElectronApp.ElectronApp["Service"];
+       const electronWindow = {
+-        currentMainOrFirst: Effect.succeedSome(window),
++        recentAppWindow: Effect.succeedSome(window),
+         reveal: (value: unknown) => Effect.sync(() => revealed.resolve(value)),
+       } as unknown as ElectronWindow.ElectronWindow["Service"];
+ 
+@@ -252,7 +252,7 @@ describe("DesktopClerk", () => {
+       relaunch: (options: unknown) => Effect.sync(() => relaunches.push(options)),
+     } as unknown as ElectronApp.ElectronApp["Service"];
+     const electronWindow = {
+-      currentMainOrFirst: Effect.succeedSome({ id: 1 }),
++      recentAppWindow: Effect.succeedSome({ id: 1 }),
+       reveal: () =>
+         Effect.sync(() => {
+           reveal();
+@@ -399,7 +399,7 @@ describe("DesktopClerk", () => {
+       showErrorBox: () => Effect.sync(() => errorShown.resolve()),
+     } as unknown as ElectronDialog.ElectronDialog["Service"];
+     const electronWindow = {
+-      currentMainOrFirst: Effect.succeedSome(mainWindow),
++      recentAppWindow: Effect.succeedSome(mainWindow),
+       reveal: () => Effect.void,
+     } as unknown as ElectronWindow.ElectronWindow["Service"];
+     const nightly = {
+@@ -485,7 +485,7 @@ it.effect(
+         }),
+     } as unknown as ElectronApp.ElectronApp["Service"];
+     const electronWindow = {
+-      currentMainOrFirst: Effect.succeedSome(window),
++      recentAppWindow: Effect.succeedSome(window),
+       reveal: () => Effect.sync(() => revealed.resolve()),
+     } as unknown as ElectronWindow.ElectronWindow["Service"];
+     return Effect.gen(function* () {
+diff --git a/apps/desktop/src/app/DesktopClerk.ts b/apps/desktop/src/app/DesktopClerk.ts
+index d3cd15afa15..5f5dff56a97 100644
+--- a/apps/desktop/src/app/DesktopClerk.ts
++++ b/apps/desktop/src/app/DesktopClerk.ts
+@@ -237,7 +237,7 @@ export const make = Effect.gen(function* () {
+           Effect.gen(function* () {
+             yield* electronApp.whenReady;
+             if (options?.awaitLanguageReady) yield* options.awaitLanguageReady;
+-            const mainWindow = yield* electronWindow.currentMainOrFirst;
++            const mainWindow = yield* electronWindow.recentAppWindow;
+             if (Option.isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
+             const { response } = yield* electronDialog.showMessageBox(
+               {
+@@ -318,7 +318,7 @@ export const make = Effect.gen(function* () {
+         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
+         void runPromise(
+           Effect.gen(function* () {
+-            const mainWindow = yield* electronWindow.currentMainOrFirst;
++            const mainWindow = yield* electronWindow.recentAppWindow;
+             if (Option.isNone(mainWindow)) return;
+             yield* Effect.promise(() => mainWindow.value.loadURL(destination));
+             yield* electronWindow.reveal(mainWindow.value);
+@@ -390,7 +390,7 @@ export const make = Effect.gen(function* () {
+         if (!hasAppSchemeUrl && promptChannelSwitch(additionalData)) return;
+         void runPromise(
+           Effect.gen(function* () {
+-            const mainWindow = yield* electronWindow.currentMainOrFirst;
++            const mainWindow = yield* electronWindow.recentAppWindow;
+             if (Option.isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
+           }),
+         );
+diff --git a/apps/desktop/src/app/DesktopCustomFrontend.test.ts b/apps/desktop/src/app/DesktopCustomFrontend.test.ts
+index 9b7e84190eb..6bb79752232 100644
+--- a/apps/desktop/src/app/DesktopCustomFrontend.test.ts
++++ b/apps/desktop/src/app/DesktopCustomFrontend.test.ts
+@@ -57,10 +57,9 @@ describe("DesktopCustomFrontend", () => {
+               showErrorBox: () => unused,
+             }),
+             Layer.succeed(DesktopWindow.DesktopWindow, {
+-              runMainContentsCommand: () =>
+-                Ref.update(reloads, (n) => n + 1).pipe(
+-                  Effect.andThen(Queue.offer(reloaded, undefined)),
+-                ),
++              reloadAll: Ref.update(reloads, (n) => n + 1).pipe(
++                Effect.andThen(Queue.offer(reloaded, undefined)),
++              ),
+             } as unknown as DesktopWindow.DesktopWindow["Service"]),
+           ),
+         ),
+diff --git a/apps/desktop/src/app/DesktopCustomFrontend.ts b/apps/desktop/src/app/DesktopCustomFrontend.ts
+index 92c8ca5a2ee..dbedab7cc06 100644
+--- a/apps/desktop/src/app/DesktopCustomFrontend.ts
++++ b/apps/desktop/src/app/DesktopCustomFrontend.ts
+@@ -40,7 +40,7 @@ const make = Effect.gen(function* () {
+   const settings = yield* DesktopAppSettings.DesktopAppSettings;
+   const dialog = yield* ElectronDialog.ElectronDialog;
+   const window = yield* DesktopWindow.DesktopWindow;
+-  const reload = window.runMainContentsCommand("forceReload");
++  const reload = window.reloadAll;
+   const watcher = yield* FiberHandle.make<void>();
+   const switches = yield* Semaphore.make(1);
+   const listeners = new Set<() => void>();
+diff --git a/apps/desktop/src/app/DesktopLifecycle.test.ts b/apps/desktop/src/app/DesktopLifecycle.test.ts
+index 289d295b7aa..9394a920dab 100644
+--- a/apps/desktop/src/app/DesktopLifecycle.test.ts
++++ b/apps/desktop/src/app/DesktopLifecycle.test.ts
+@@ -71,6 +71,11 @@ function layerElectronWindow(destroyAll: Effect.Effect<void> = Effect.void) {
+     main: Effect.die("unexpected main window read"),
+     currentMainOrFirst: Effect.die("unexpected current window read"),
+     focusedMainOrFirst: Effect.die("unexpected focused window read"),
++    appWindows: Effect.succeed([]),
++    recentAppWindow: Effect.die("unexpected recent window read"),
++    appWindowForSender: () => Effect.succeedNone,
++    addAppWindow: () => Effect.void,
++    markAppWindowUsed: () => Effect.void,
+     setMain: () => Effect.void,
+     clearMain: () => Effect.void,
+     prepareReveal: () => Effect.succeed(false),
+@@ -91,7 +96,10 @@ function layerDesktopWindow(
+     createMain: Effect.die("unexpected window creation"),
+     ensureMain: Effect.die("unexpected window creation"),
+     revealOrCreateMain: Effect.die("unexpected window creation"),
+-    activate: input.activate ?? Effect.void,
++    activate: Effect.void,
++    activateRecent: input.activate ?? Effect.void,
++    openWindow: Effect.void,
++    reloadAll: Effect.void,
+     createMainIfBackendReady: Effect.void,
+     showConnectingSplash: Effect.void,
+     handleBackendReady: () => Effect.void,
+diff --git a/apps/desktop/src/app/DesktopLifecycle.ts b/apps/desktop/src/app/DesktopLifecycle.ts
+index c82952f9043..1867d58e85a 100644
+--- a/apps/desktop/src/app/DesktopLifecycle.ts
++++ b/apps/desktop/src/app/DesktopLifecycle.ts
+@@ -314,7 +314,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
+         Effect.gen(function* () {
+           const state = yield* DesktopState.DesktopState;
+           if (yield* Ref.get(state.quitting)) return;
+-          yield* desktopWindow.activate;
++          yield* desktopWindow.activateRecent;
+         }).pipe(Effect.withSpan("desktop.lifecycle.activate")),
+       );
+     });
+diff --git a/apps/desktop/src/app/DesktopStartupRecovery.test.ts b/apps/desktop/src/app/DesktopStartupRecovery.test.ts
+index 53e697ef55b..7a0ffa9455b 100644
+--- a/apps/desktop/src/app/DesktopStartupRecovery.test.ts
++++ b/apps/desktop/src/app/DesktopStartupRecovery.test.ts
+@@ -3,7 +3,6 @@ import { expect, it } from "@effect/vitest";
+ import * as Deferred from "effect/Deferred";
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
+-import * as Option from "effect/Option";
+ import * as Queue from "effect/Queue";
+ import * as Stream from "effect/Stream";
+ import * as SubscriptionRef from "effect/SubscriptionRef";
+@@ -78,7 +77,7 @@ it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (st
+               shouldUseDarkColors: Effect.succeed(false),
+             } as ElectronTheme.ElectronTheme["Service"]),
+             Layer.succeed(ElectronWindow.ElectronWindow, {
+-              main: Deferred.succeed(mainSeen, undefined).pipe(Effect.as(Option.some(main))),
++              appWindows: Deferred.succeed(mainSeen, undefined).pipe(Effect.as([main])),
+               create: () => Effect.succeed(recovery),
+               reveal: () => Effect.void,
+             } as unknown as ElectronWindow.ElectronWindow["Service"]),
+@@ -154,7 +153,7 @@ it.effect("installs the build the update action downloaded, not the one it offer
+               shouldUseDarkColors: Effect.succeed(false),
+             } as ElectronTheme.ElectronTheme["Service"]),
+             Layer.succeed(ElectronWindow.ElectronWindow, {
+-              main: Effect.succeedNone,
++              appWindows: Effect.succeed([]),
+               create: () => Effect.succeed(recovery),
+             } as unknown as ElectronWindow.ElectronWindow["Service"]),
+             Layer.succeed(DesktopUpdates.DesktopUpdates, {
+diff --git a/apps/desktop/src/app/DesktopStartupRecovery.ts b/apps/desktop/src/app/DesktopStartupRecovery.ts
+index 2dd454261d5..3bb3b4db240 100644
+--- a/apps/desktop/src/app/DesktopStartupRecovery.ts
++++ b/apps/desktop/src/app/DesktopStartupRecovery.ts
+@@ -229,20 +229,21 @@ export const listen: Effect.Effect<
+     }
+   });
+ 
++  const appOnScreen = Effect.map(electronWindow.appWindows, (windows) =>
++    windows.some((window) => window.isVisible()),
++  );
++
+   const show = Effect.fn("desktop.startupRecovery.show")(
+     function* () {
+       if (yield* Ref.get(quitting)) return;
+       // A visible boot shell still needs recovery if the backend has never started.
+-      const main = yield* electronWindow.main;
+       if (
+         backendHasStarted &&
+         !Option.exists(
+           yield* Ref.get(failureRef),
+           (failure) => failure.kind === "incompatible-database",
+         ) &&
+-        Option.isSome(main) &&
+-        !main.value.isDestroyed() &&
+-        main.value.isVisible()
++        (yield* appOnScreen)
+       )
+         return;
+       const existing = yield* Ref.get(windowRef);
+@@ -301,8 +302,7 @@ export const listen: Effect.Effect<
+ 
+   const closeWhenMainReady = Effect.gen(function* () {
+     if ((yield* SubscriptionRef.get(primaryBackendStartup))._tag !== "Ready") return;
+-    const main = yield* electronWindow.main;
+-    if (Option.isSome(main) && !main.value.isDestroyed() && main.value.isVisible()) yield* close;
++    if (yield* appOnScreen) yield* close;
+   });
+ 
+   yield* electronApp.on(
+diff --git a/apps/desktop/src/backend/DesktopBackendPool.test.ts b/apps/desktop/src/backend/DesktopBackendPool.test.ts
+index 93a53b4b1de..09a8440689a 100644
+--- a/apps/desktop/src/backend/DesktopBackendPool.test.ts
++++ b/apps/desktop/src/backend/DesktopBackendPool.test.ts
+@@ -224,6 +224,9 @@ function layerPool(
+           ensureMain: Effect.die("unexpected window ensure"),
+           revealOrCreateMain: Effect.die("unexpected window reveal"),
+           activate: Effect.die("unexpected window activate"),
++          activateRecent: Effect.void,
++          openWindow: Effect.void,
++          reloadAll: Effect.void,
+           createMainIfBackendReady: Effect.die("unexpected window create"),
+           showConnectingSplash: Effect.void,
+           handleBackendReady: () => options.onReady ?? Effect.void,
+diff --git a/apps/desktop/src/electron/ElectronProtocol.test.ts b/apps/desktop/src/electron/ElectronProtocol.test.ts
+index 176019fe70f..6c508e9c166 100644
+--- a/apps/desktop/src/electron/ElectronProtocol.test.ts
++++ b/apps/desktop/src/electron/ElectronProtocol.test.ts
+@@ -39,9 +39,7 @@ const layerProtocol = ElectronProtocol.layer.pipe(Layer.provide(NodeServices.lay
+ const frontendLayer = (settings = DesktopAppSettings.layerTest()) =>
+   DesktopCustomFrontend.layer.pipe(
+     Layer.provideMerge(settings),
+-    Layer.provideMerge(
+-      Layer.mock(DesktopWindow.DesktopWindow, { runMainContentsCommand: () => Effect.void }),
+-    ),
++    Layer.provideMerge(Layer.mock(DesktopWindow.DesktopWindow, { reloadAll: Effect.void })),
+     Layer.provideMerge(
+       Layer.mock(ElectronDialog.ElectronDialog, {
+         showMessageBox: () => Effect.succeed({ response: 0, checkboxChecked: false }),
+diff --git a/apps/desktop/src/electron/ElectronWindow.test.ts b/apps/desktop/src/electron/ElectronWindow.test.ts
+index 03850f7d2dd..0c9f045b349 100644
+--- a/apps/desktop/src/electron/ElectronWindow.test.ts
++++ b/apps/desktop/src/electron/ElectronWindow.test.ts
+@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as Effect from "effect/Effect";
+ import * as Fiber from "effect/Fiber";
+ import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
+ import * as TestClock from "effect/testing/TestClock";
+ import type * as Electron from "electron";
+ import { beforeEach, vi } from "vite-plus/test";
+@@ -109,6 +110,42 @@ describe("ElectronWindow", () => {
+     }).pipe(Effect.provide(layerTest)),
+   );
+ 
++  it.effect("follows the app window last used that is still on screen", () =>
++    Effect.gen(function* () {
++      const appWindow = (id: number) => {
++        const listeners = new Map<string, () => void>();
++        const state = { visible: true, destroyed: false };
++        const window = {
++          webContents: { id },
++          isDestroyed: () => state.destroyed,
++          isVisible: () => state.visible,
++          isMinimized: () => false,
++          on: (event: string, listener: () => void) => listeners.set(event, listener),
++          once: (event: string, listener: () => void) => listeners.set(event, listener),
++        } as unknown as Electron.BrowserWindow;
++        return { window, state, emit: (event: string) => listeners.get(event)?.() };
++      };
++      const electronWindow = yield* ElectronWindow.ElectronWindow;
++      const main = appWindow(1);
++      const extra = appWindow(2);
++      yield* electronWindow.setMain(main.window);
++      yield* electronWindow.addAppWindow(extra.window);
++
++      main.emit("focus");
++      assert.strictEqual(Option.getOrUndefined(yield* electronWindow.recentAppWindow), main.window);
++      main.state.visible = false;
++      assert.strictEqual(
++        Option.getOrUndefined(yield* electronWindow.recentAppWindow),
++        extra.window,
++      );
++
++      extra.state.destroyed = true;
++      extra.emit("closed");
++      assert.isTrue(Option.isNone(yield* electronWindow.appWindowForSender(2)));
++      assert.strictEqual(Option.getOrUndefined(yield* electronWindow.recentAppWindow), main.window);
++    }).pipe(Effect.provide(layerTest)),
++  );
++
+   // regression: #65664 quitting dropped the text typed just before it
+   it.effect("lets the main page unload before destroying windows, but not forever", () =>
+     Effect.gen(function* () {
+@@ -116,6 +153,7 @@ describe("ElectronWindow", () => {
+       let answerClose: (() => void) | undefined;
+       const main = {
+         isDestroyed: () => false,
++        on: () => {},
+         once: (_event: "closed", listener: () => void) => {
+           answerClose = listener;
+         },
+diff --git a/apps/desktop/src/electron/ElectronWindow.ts b/apps/desktop/src/electron/ElectronWindow.ts
+index c0c81e42dfb..ac2b9e2e98b 100644
+--- a/apps/desktop/src/electron/ElectronWindow.ts
++++ b/apps/desktop/src/electron/ElectronWindow.ts
+@@ -66,7 +66,7 @@ const ElectronWindowCreateOptions = Schema.Struct({
+ });
+ 
+ // Normally milliseconds. A hung page never answers, and quitting must not wait for it.
+-const MAIN_WINDOW_CLOSE_TIMEOUT = Duration.seconds(1);
++const WINDOW_CLOSE_TIMEOUT = Duration.seconds(1);
+ 
+ const ElectronWindowOperation = Schema.Literals([
+   "list-windows",
+@@ -122,12 +122,22 @@ export class ElectronWindow extends Context.Service<
+     readonly main: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+     readonly currentMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+     readonly focusedMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
++    /** The main window and every extra window running the app, most recently used first. */
++    readonly appWindows: Effect.Effect<ReadonlyArray<Electron.BrowserWindow>>;
++    /** The app window the user last used and can still see, else main or first. */
++    readonly recentAppWindow: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
++    readonly appWindowForSender: (
++      webContentsId: number,
++    ) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
++    readonly addAppWindow: (window: Electron.BrowserWindow) => Effect.Effect<void>;
++    /** Counts work in a window an app window owns, such as a pop-out, as use of its owner. */
++    readonly markAppWindowUsed: (window: Electron.BrowserWindow) => Effect.Effect<void>;
+     readonly setMain: (window: Electron.BrowserWindow) => Effect.Effect<void>;
+     readonly clearMain: (window: Option.Option<Electron.BrowserWindow>) => Effect.Effect<void>;
+     readonly prepareReveal: (window: Electron.BrowserWindow) => Effect.Effect<boolean>;
+     readonly reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>;
+     readonly sendAll: (channel: string, ...args: readonly unknown[]) => Effect.Effect<void>;
+-    /** Closes the main window first, so its page can save what it still holds. */
++    /** Closes the app windows first, so their pages can save what they still hold. */
+     readonly destroyAll: Effect.Effect<void>;
+     readonly syncAllAppearance: <E, R>(
+       sync: (
+@@ -152,6 +162,7 @@ export const make = Effect.gen(function* () {
+   const captureRevealWindows = new Set<number>();
+   yield* Effect.addFinalizer(() => Effect.sync(() => windowsForegroundFocus?.close()));
+   const mainWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
++  let appWindowsByUse: ReadonlyArray<Electron.BrowserWindow> = [];
+   const auxiliaryWindows = new WeakSet<Electron.BrowserWindow>();
+   const titleBarOverlayWindows = new WeakSet<Electron.BrowserWindow>();
+ 
+@@ -188,14 +199,34 @@ export const make = Effect.gen(function* () {
+     return main;
+   });
+ 
++  const appWindows = Effect.sync(() => appWindowsByUse.filter((window) => !window.isDestroyed()));
++
++  const markAppWindowUsed = (window: Electron.BrowserWindow) => {
++    if (appWindowsByUse[0] === window || !appWindowsByUse.includes(window)) return;
++    appWindowsByUse = [window, ...appWindowsByUse.filter((other) => other !== window)];
++  };
++
++  const addAppWindow = (window: Electron.BrowserWindow) =>
++    Effect.sync(() => {
++      if (appWindowsByUse.includes(window)) return;
++      appWindowsByUse = [window, ...appWindowsByUse];
++      window.on("focus", () => markAppWindowUsed(window));
++      window.once("closed", () => {
++        appWindowsByUse = appWindowsByUse.filter((other) => other !== window);
++      });
++    });
++
+   // `destroy()` skips `beforeunload`, where the page saves pending drafts.
+-  const closeMain = Effect.gen(function* () {
+-    const main = yield* liveMain;
+-    if (Option.isNone(main)) return;
+-    yield* Effect.callback<void>((resume) => {
+-      main.value.once("closed", () => resume(Effect.void));
+-      main.value.close();
+-    }).pipe(Effect.timeoutOption(MAIN_WINDOW_CLOSE_TIMEOUT));
++  const closeAppWindows = Effect.gen(function* () {
++    yield* Effect.forEach(
++      yield* appWindows,
++      (window) =>
++        Effect.callback<void>((resume) => {
++          window.once("closed", () => resume(Effect.void));
++          window.close();
++        }).pipe(Effect.timeoutOption(WINDOW_CLOSE_TIMEOUT)),
++      { concurrency: "unbounded", discard: true },
++    );
+   });
+ 
+   const currentMainOrFirst = Effect.gen(function* () {
+@@ -213,6 +244,11 @@ export const make = Effect.gen(function* () {
+     return first;
+   });
+ 
++  const recentAppWindow = Effect.gen(function* () {
++    const recent = (yield* appWindows).find((window) => window.isVisible() || window.isMinimized());
++    return recent === undefined ? yield* currentMainOrFirst : Option.some(recent);
++  });
++
+   const focusedMainOrFirst = Effect.gen(function* () {
+     const focused = yield* Effect.try({
+       try: () => Option.fromNullishOr(Electron.BrowserWindow.getFocusedWindow() ?? null),
+@@ -228,7 +264,7 @@ export const make = Effect.gen(function* () {
+     if (Option.isSome(focused) && !(yield* isWindowDestroyed(focused.value))) {
+       return focused;
+     }
+-    return yield* currentMainOrFirst;
++    return yield* recentAppWindow;
+   });
+ 
+   return ElectronWindow.of({
+@@ -271,8 +307,19 @@ export const make = Effect.gen(function* () {
+     main: liveMain,
+     currentMainOrFirst,
+     focusedMainOrFirst,
++    appWindows,
++    recentAppWindow,
++    appWindowForSender: Effect.fn("ElectronWindow.appWindowForSender")(function (webContentsId) {
++      return Effect.map(appWindows, (windows) =>
++        Option.fromUndefinedOr(windows.find((window) => window.webContents.id === webContentsId)),
++      );
++    }),
++    addAppWindow: Effect.fn("ElectronWindow.addAppWindow")(addAppWindow),
++    markAppWindowUsed: Effect.fn("ElectronWindow.markAppWindowUsed")(function (window) {
++      return Effect.sync(() => markAppWindowUsed(window));
++    }),
+     setMain: Effect.fn("ElectronWindow.setMain")(function (window) {
+-      return Ref.set(mainWindowRef, Option.some(window));
++      return Ref.set(mainWindowRef, Option.some(window)).pipe(Effect.andThen(addAppWindow(window)));
+     }),
+     clearMain: Effect.fn("ElectronWindow.clearMain")(function (window) {
+       return Ref.update(mainWindowRef, (current) => {
+@@ -381,7 +428,7 @@ export const make = Effect.gen(function* () {
+         }
+       }),
+     destroyAll: Effect.gen(function* () {
+-      const closed = yield* Effect.exit(closeMain);
++      const closed = yield* Effect.exit(closeAppWindows);
+       let firstFailure: Cause.Cause<never> | undefined = Exit.isFailure(closed)
+         ? closed.cause
+         : undefined;
+diff --git a/apps/desktop/src/i18n/translations/de.json b/apps/desktop/src/i18n/translations/de.json
+index 8ae8fd631c1..256577dfa3a 100644
+--- a/apps/desktop/src/i18n/translations/de.json
++++ b/apps/desktop/src/i18n/translations/de.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": [["appName"], " beenden"],
+   "e7526290d42a763c": [["appName"], " öffnen"],
+   "0d91c5bf1f88e860": "Datei",
++  "08ae76170be186e2": "Neues Fenster",
+   "3d4f5cfdfbc1ee83": "Entwicklertools schließen",
+   "2fc9e196cf9b50a6": "Fenster schließen",
+   "e0475c1e40e72822": "Beenden",
+diff --git a/apps/desktop/src/i18n/translations/en.json b/apps/desktop/src/i18n/translations/en.json
+index 3efd81cd268..e19d4adc8ca 100644
+--- a/apps/desktop/src/i18n/translations/en.json
++++ b/apps/desktop/src/i18n/translations/en.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": ["Quit ", ["appName"]],
+   "e7526290d42a763c": ["Open ", ["appName"]],
+   "0d91c5bf1f88e860": "File",
++  "08ae76170be186e2": "New Window",
+   "3d4f5cfdfbc1ee83": "Close Developer Tools",
+   "2fc9e196cf9b50a6": "Close Window",
+   "e0475c1e40e72822": "Exit",
+diff --git a/apps/desktop/src/i18n/translations/es.json b/apps/desktop/src/i18n/translations/es.json
+index 4e648e39a59..54301775efe 100644
+--- a/apps/desktop/src/i18n/translations/es.json
++++ b/apps/desktop/src/i18n/translations/es.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": ["Salir de ", ["appName"]],
+   "e7526290d42a763c": ["Abrir ", ["appName"]],
+   "0d91c5bf1f88e860": "Archivo",
++  "08ae76170be186e2": "Nueva ventana",
+   "3d4f5cfdfbc1ee83": "Cerrar las herramientas de desarrollo",
+   "2fc9e196cf9b50a6": "Cerrar ventana",
+   "e0475c1e40e72822": "Salir",
+diff --git a/apps/desktop/src/i18n/translations/fr.json b/apps/desktop/src/i18n/translations/fr.json
+index 23fd55cc6cb..59e56d75d65 100644
+--- a/apps/desktop/src/i18n/translations/fr.json
++++ b/apps/desktop/src/i18n/translations/fr.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": ["Quitter ", ["appName"]],
+   "e7526290d42a763c": ["Ouvrir ", ["appName"]],
+   "0d91c5bf1f88e860": "Fichier",
++  "08ae76170be186e2": "Nouvelle fenêtre",
+   "3d4f5cfdfbc1ee83": "Fermer les outils de développement",
+   "2fc9e196cf9b50a6": "Fermer la fenêtre",
+   "e0475c1e40e72822": "Quitter",
+diff --git a/apps/desktop/src/i18n/translations/ja.json b/apps/desktop/src/i18n/translations/ja.json
+index f2ffce94d32..7f13b9b7695 100644
+--- a/apps/desktop/src/i18n/translations/ja.json
++++ b/apps/desktop/src/i18n/translations/ja.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": [["appName"], " を終了"],
+   "e7526290d42a763c": [["appName"], " を開く"],
+   "0d91c5bf1f88e860": "ファイル",
++  "08ae76170be186e2": "新規ウィンドウ",
+   "3d4f5cfdfbc1ee83": "開発者ツールを閉じる",
+   "2fc9e196cf9b50a6": "ウィンドウを閉じる",
+   "e0475c1e40e72822": "終了",
+diff --git a/apps/desktop/src/i18n/translations/ko.json b/apps/desktop/src/i18n/translations/ko.json
+index 19128727f3b..8c76888d456 100644
+--- a/apps/desktop/src/i18n/translations/ko.json
++++ b/apps/desktop/src/i18n/translations/ko.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": [["appName"], " 종료"],
+   "e7526290d42a763c": [["appName"], " 열기"],
+   "0d91c5bf1f88e860": "파일",
++  "08ae76170be186e2": "새 창",
+   "3d4f5cfdfbc1ee83": "개발자 도구 닫기",
+   "2fc9e196cf9b50a6": "창 닫기",
+   "e0475c1e40e72822": "종료",
+diff --git a/apps/desktop/src/i18n/translations/pl.json b/apps/desktop/src/i18n/translations/pl.json
+index 48c3ecb6b91..c62177ca311 100644
+--- a/apps/desktop/src/i18n/translations/pl.json
++++ b/apps/desktop/src/i18n/translations/pl.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": ["Zakończ ", ["appName"]],
+   "e7526290d42a763c": ["Otwórz ", ["appName"]],
+   "0d91c5bf1f88e860": "Plik",
++  "08ae76170be186e2": "Nowe okno",
+   "3d4f5cfdfbc1ee83": "Zamknij narzędzia deweloperskie",
+   "2fc9e196cf9b50a6": "Zamknij okno",
+   "e0475c1e40e72822": "Wyjście",
+diff --git a/apps/desktop/src/i18n/translations/pt-BR.json b/apps/desktop/src/i18n/translations/pt-BR.json
+index 441ee03e6dc..760911ee433 100644
+--- a/apps/desktop/src/i18n/translations/pt-BR.json
++++ b/apps/desktop/src/i18n/translations/pt-BR.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": ["Sair do ", ["appName"]],
+   "e7526290d42a763c": ["Abrir ", ["appName"]],
+   "0d91c5bf1f88e860": "Arquivo",
++  "08ae76170be186e2": "Nova janela",
+   "3d4f5cfdfbc1ee83": "Fechar ferramentas do desenvolvedor",
+   "2fc9e196cf9b50a6": "Fechar janela",
+   "e0475c1e40e72822": "Sair",
+diff --git a/apps/desktop/src/i18n/translations/ru.json b/apps/desktop/src/i18n/translations/ru.json
+index 777240c4527..26cac8ad5c7 100644
+--- a/apps/desktop/src/i18n/translations/ru.json
++++ b/apps/desktop/src/i18n/translations/ru.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": ["Выйти из ", ["appName"]],
+   "e7526290d42a763c": ["Открыть ", ["appName"]],
+   "0d91c5bf1f88e860": "Файл",
++  "08ae76170be186e2": "Новое окно",
+   "3d4f5cfdfbc1ee83": "Закрыть инструменты разработчика",
+   "2fc9e196cf9b50a6": "Закрыть окно",
+   "e0475c1e40e72822": "Выход",
+diff --git a/apps/desktop/src/i18n/translations/sv.json b/apps/desktop/src/i18n/translations/sv.json
+index 80e14ba17ee..ef1e815653f 100644
+--- a/apps/desktop/src/i18n/translations/sv.json
++++ b/apps/desktop/src/i18n/translations/sv.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": ["Avsluta ", ["appName"]],
+   "e7526290d42a763c": ["Öppna ", ["appName"]],
+   "0d91c5bf1f88e860": "Arkiv",
++  "08ae76170be186e2": "Nytt fönster",
+   "3d4f5cfdfbc1ee83": "Stäng utvecklarverktyg",
+   "2fc9e196cf9b50a6": "Stäng fönster",
+   "e0475c1e40e72822": "Avsluta",
+diff --git a/apps/desktop/src/i18n/translations/zh.json b/apps/desktop/src/i18n/translations/zh.json
+index 1e3aabe7f2f..f895a25999a 100644
+--- a/apps/desktop/src/i18n/translations/zh.json
++++ b/apps/desktop/src/i18n/translations/zh.json
+@@ -139,6 +139,7 @@
+   "3b81d07d6c446645": ["退出 ", ["appName"]],
+   "e7526290d42a763c": ["打开 ", ["appName"]],
+   "0d91c5bf1f88e860": "文件",
++  "08ae76170be186e2": "新建窗口",
+   "3d4f5cfdfbc1ee83": "关闭开发者工具",
+   "2fc9e196cf9b50a6": "关闭窗口",
+   "e0475c1e40e72822": "退出",
+diff --git a/apps/desktop/src/ipc/DesktopIpc.test.ts b/apps/desktop/src/ipc/DesktopIpc.test.ts
+index 1973ab49cef..b0967255d8b 100644
+--- a/apps/desktop/src/ipc/DesktopIpc.test.ts
++++ b/apps/desktop/src/ipc/DesktopIpc.test.ts
+@@ -1,5 +1,6 @@
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
+ import * as Schema from "effect/Schema";
+ import { assert, it } from "@effect/vitest";
+ import { vi } from "vite-plus/test";
+@@ -9,7 +10,7 @@ vi.mock("electron", () => ({}));
+ import * as ElectronWindow from "../electron/ElectronWindow.ts";
+ import * as DesktopIpc from "./DesktopIpc.ts";
+ 
+-it.effect("answers only the main window's top frame", () =>
++it.effect("answers only the top frame of an app window", () =>
+   Effect.gen(function* () {
+     const mainFrame = {};
+     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+@@ -24,9 +25,14 @@ it.effect("answers only the main window's top frame", () =>
+         }).pipe(
+           Layer.provide(
+             Layer.mock(ElectronWindow.ElectronWindow, {
+-              main: Effect.succeedSome({
+-                webContents: { id: 1, mainFrame },
+-              } as unknown as Electron.BrowserWindow),
++              appWindowForSender: (id) =>
++                Effect.succeed(
++                  id === 1
++                    ? Option.some({
++                        webContents: { id, mainFrame },
++                      } as unknown as Electron.BrowserWindow)
++                    : Option.none(),
++                ),
+             }),
+           ),
+         ),
+diff --git a/apps/desktop/src/ipc/DesktopIpc.ts b/apps/desktop/src/ipc/DesktopIpc.ts
+index e603109677c..818349f2586 100644
+--- a/apps/desktop/src/ipc/DesktopIpc.ts
++++ b/apps/desktop/src/ipc/DesktopIpc.ts
+@@ -63,7 +63,7 @@ export class DesktopIpcUntrustedSenderError extends Schema.TaggedError<DesktopIp
+   { channel: Schema.String },
+ ) {
+   override get message(): string {
+-    return `Rejected ${this.channel} from a sender that is not the app window.`;
++    return `Rejected ${this.channel} from a sender that is not an app window.`;
+   }
+ }
+ 
+@@ -75,7 +75,7 @@ export interface DesktopIpcMethod<E, R> {
+ export interface DesktopSyncIpcMethod<E, R> {
+   readonly channel: string;
+   readonly trace?: boolean;
+-  readonly handler: () => Effect.Effect<unknown, E, R>;
++  readonly handler: (event?: DesktopIpcInvokeEvent) => Effect.Effect<unknown, E, R>;
+ }
+ 
+ export class DesktopIpc extends Context.Service<
+@@ -153,7 +153,7 @@ export const make = (
+                     yield* Effect.logWarning("Rejected sync IPC from an untrusted sender.");
+                     return undefined;
+                   }
+-                  return yield* handler();
++                  return yield* handler(event);
+                 }).pipe(
+                   Effect.annotateLogs({ channel }),
+                   trace
+@@ -183,11 +183,8 @@ export const layer = (ipcMain: DesktopIpcMain) =>
+       const electronWindow = yield* ElectronWindow.ElectronWindow;
+       return make(ipcMain, (event) =>
+         Effect.map(
+-          electronWindow.main,
+-          (main) =>
+-            Option.isSome(main) &&
+-            main.value.webContents.id === event.sender.id &&
+-            main.value.webContents.mainFrame === event.senderFrame,
++          electronWindow.appWindowForSender(event.sender.id),
++          Option.exists((window) => window.webContents.mainFrame === event.senderFrame),
+         ),
+       );
+     }),
+@@ -285,7 +282,7 @@ export interface DesktopSyncIpcMethodRegistration<
+     ResultDecodingServices,
+     ResultEncodingServices
+   >;
+-  readonly handler: () => Effect.Effect<Result, E, R>;
++  readonly handler: (event?: DesktopIpcInvokeEvent) => Effect.Effect<Result, E, R>;
+ }
+ 
+ export const makeSyncIpcMethod = <
+@@ -311,8 +308,8 @@ export const makeSyncIpcMethod = <
+   return {
+     channel: method.channel,
+     trace,
+-    handler: () => {
+-      const encoded = Effect.flatMap(method.handler(), encode);
++    handler: (event) => {
++      const encoded = Effect.flatMap(method.handler(event), encode);
+       return trace
+         ? Effect.withSpan(encoded, "desktop.ipc.method", {
+             attributes: { channel: method.channel },
+diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+index 8f8789897a6..6c89e47df15 100644
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -64,6 +64,7 @@ import {
+   pasteAsText,
+   probeRemoteEditors,
+   flushLocalStorage,
++  openWindow,
+   revealWindow,
+   allowThreadPopout,
+   revealThreadPopout,
+@@ -189,6 +190,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handle(appleSpeechTranscribe);
+   yield* ipc.handle(pasteAsText);
+   yield* ipc.handle(flushLocalStorage);
++  yield* ipc.handle(openWindow);
+   yield* ipc.handle(revealWindow);
+   yield* ipc.handle(allowThreadPopout);
+   yield* ipc.handle(revealThreadPopout);
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index f7e2bf446ee..3fd6bf5ad9e 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -13,6 +13,9 @@ export const OPEN_SYSTEM_SETTINGS_CHANNEL = "desktop:open-system-settings";
+ export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
+ export const MENU_ACTION_CHANNEL = "desktop:menu-action";
+ export const PASTE_AS_TEXT_CHANNEL = "desktop:paste-as-text";
++export const OPEN_WINDOW_CHANNEL = "desktop:open-window";
++/** Passed to an extra app window's preload. */
++export const EXTRA_WINDOW_ARGUMENT = "--t3code-extra-window";
+ export const REVEAL_WINDOW_CHANNEL = "desktop:reveal-window";
+ export const ALLOW_THREAD_POPOUT_CHANNEL = "desktop:allow-thread-popout";
+ export const REVEAL_THREAD_POPOUT_CHANNEL = "desktop:reveal-thread-popout";
+diff --git a/apps/desktop/src/ipc/methods/fileDrag.test.ts b/apps/desktop/src/ipc/methods/fileDrag.test.ts
+index 7e140f9db54..ea855a29ff5 100644
+--- a/apps/desktop/src/ipc/methods/fileDrag.test.ts
++++ b/apps/desktop/src/ipc/methods/fileDrag.test.ts
+@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import * as Effect from "effect/Effect";
+ import * as FileSystem from "effect/FileSystem";
++import * as Option from "effect/Option";
+ import * as Path from "effect/Path";
+ import { vi } from "vite-plus/test";
+ 
+@@ -33,7 +34,10 @@ it.effect("only drags existing absolute paths from the host environment and app
+           platform,
+         } as DesktopEnvironment.DesktopEnvironment["Service"]),
+         Effect.provideService(ElectronWindow.ElectronWindow, {
+-          main: Effect.succeedSome({ webContents: { id: 1, startDrag } }),
++          appWindowForSender: (id: number) =>
++            Effect.succeed(
++              id === 1 ? Option.some({ webContents: { id: 1, startDrag } }) : Option.none(),
++            ),
+         } as unknown as ElectronWindow.ElectronWindow["Service"]),
+       );
+     assert.isFalse(yield* run("remote", filePath));
+diff --git a/apps/desktop/src/ipc/methods/fileDrag.ts b/apps/desktop/src/ipc/methods/fileDrag.ts
+index 227849c5935..dfaccb488b8 100644
+--- a/apps/desktop/src/ipc/methods/fileDrag.ts
++++ b/apps/desktop/src/ipc/methods/fileDrag.ts
+@@ -20,8 +20,11 @@ export const startFileDrag = makeIpcMethod({
+     if (!environment.path.isAbsolute(input.path)) return false;
+     const hostEnvironmentId = yield* getHostEnvironmentId.handler(undefined);
+     if (hostEnvironmentId === null || input.environmentId !== hostEnvironmentId) return false;
+-    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+-    if (Option.isNone(window) || event?.sender.id !== window.value.webContents.id) return false;
++    if (event === undefined) return false;
++    const window = yield* (yield* ElectronWindow.ElectronWindow).appWindowForSender(
++      event.sender.id,
++    );
++    if (Option.isNone(window)) return false;
+     const fs = yield* FileSystem.FileSystem;
+     if (!(yield* fs.exists(input.path))) return false;
+     return yield* Effect.promise(async () => {
+diff --git a/apps/desktop/src/ipc/methods/providerAuth.ts b/apps/desktop/src/ipc/methods/providerAuth.ts
+index d7f432815d2..1e8853e9267 100644
+--- a/apps/desktop/src/ipc/methods/providerAuth.ts
++++ b/apps/desktop/src/ipc/methods/providerAuth.ts
+@@ -36,7 +36,7 @@ export const receiveProviderAuthCallback = DesktopIpc.makeIpcMethod({
+             "Could not receive ChatGPT sign-in on this computer. Try again or paste the redirect URL.",
+         }),
+     });
+-    const window = yield* windows.currentMainOrFirst;
++    const window = yield* windows.recentAppWindow;
+     if (Option.isSome(window)) yield* windows.reveal(window.value);
+     return callbackUrl;
+   }),
+diff --git a/apps/desktop/src/ipc/methods/snapShot.test.ts b/apps/desktop/src/ipc/methods/snapShot.test.ts
+index eb8736de48e..a31e7604a1a 100644
+--- a/apps/desktop/src/ipc/methods/snapShot.test.ts
++++ b/apps/desktop/src/ipc/methods/snapShot.test.ts
+@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
+ import * as Effect from "effect/Effect";
+ import * as Exit from "effect/Exit";
+ import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
+ 
+ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+ import * as ElectronDialog from "../../electron/ElectronDialog.ts";
+@@ -39,8 +40,9 @@ describe("window capture IPC", () => {
+       Effect.provide(
+         Layer.mergeAll(
+           Layer.succeed(ElectronWindow.ElectronWindow, {
+-            main: Effect.succeedSome({ webContents: { id: 7 } }),
+-          } as ElectronWindow.ElectronWindow["Service"]),
++            appWindowForSender: (id: number) =>
++              Effect.succeed(id === 7 ? Option.some({ webContents: { id: 7 } }) : Option.none()),
++          } as unknown as ElectronWindow.ElectronWindow["Service"]),
+           Layer.succeed(DesktopSnapShot.DesktopSnapShot, {
+             previewConfig: () =>
+               Effect.sync(() => {
+diff --git a/apps/desktop/src/ipc/methods/snapShot.ts b/apps/desktop/src/ipc/methods/snapShot.ts
+index a659ca86e98..232f841be62 100644
+--- a/apps/desktop/src/ipc/methods/snapShot.ts
++++ b/apps/desktop/src/ipc/methods/snapShot.ts
+@@ -35,15 +35,12 @@ class SnapShotIpcUnauthorizedSenderError extends Schema.TaggedError<SnapShotIpcU
+ 
+ const ensureTrustedSnapShotSender = Effect.fn("desktop.ipc.snapShot.ensureTrustedSender")(
+   function* (event: DesktopIpc.DesktopIpcInvokeEvent | undefined) {
+-    const main = yield* (yield* ElectronWindow.ElectronWindow).main;
+-    if (
+-      event === undefined ||
+-      Option.isNone(main) ||
+-      main.value.webContents.id !== event.sender.id
+-    ) {
+-      return yield* new SnapShotIpcUnauthorizedSenderError();
+-    }
+-    return main.value;
++    if (event === undefined) return yield* new SnapShotIpcUnauthorizedSenderError();
++    const window = yield* (yield* ElectronWindow.ElectronWindow).appWindowForSender(
++      event.sender.id,
++    );
++    if (Option.isNone(window)) return yield* new SnapShotIpcUnauthorizedSenderError();
++    return window.value;
+   },
+ );
+ 
+diff --git a/apps/desktop/src/ipc/methods/window.test.ts b/apps/desktop/src/ipc/methods/window.test.ts
+index 3a6e24973d6..1d65d14ccd5 100644
+--- a/apps/desktop/src/ipc/methods/window.test.ts
++++ b/apps/desktop/src/ipc/methods/window.test.ts
+@@ -364,13 +364,14 @@ describe("readMedia", () => {
+         webContents: { id: 1, session: { fetch } },
+       } as unknown as Electron.BrowserWindow;
+       const read = (url: string, senderId: number) =>
+-        readMedia
+-          .handler(url, { sender: { id: senderId } })
+-          .pipe(
+-            Effect.provide(
+-              Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(main) }),
+-            ),
+-          );
++        readMedia.handler(url, { sender: { id: senderId } }).pipe(
++          Effect.provide(
++            Layer.mock(ElectronWindow.ElectronWindow)({
++              appWindowForSender: (id: number) =>
++                Effect.succeed(id === 1 ? Option.some(main) : Option.none()),
++            }),
++          ),
++        );
+ 
+       assert.strictEqual(yield* read("https://example.com/a.png", 2), null);
+       assert.strictEqual(yield* read("file:///etc/passwd", 1), null);
+@@ -417,7 +418,10 @@ describe("readMedia", () => {
+         .handler("https://example.com/huge.mp4", { sender: { id: 1 } })
+         .pipe(
+           Effect.provide(
+-            Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(main) }),
++            Layer.mock(ElectronWindow.ElectronWindow)({
++              appWindowForSender: (id: number) =>
++                Effect.succeed(id === 1 ? Option.some(main) : Option.none()),
++            }),
+           ),
+         );
+ 
+@@ -461,7 +465,10 @@ describe("syncHtmlFullscreen", () => {
+         if (event === "leave-full-screen") leaveListeners.push(listener);
+       },
+     } as unknown as Electron.BrowserWindow;
+-    const layer = Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(window) });
++    const layer = Layer.mock(ElectronWindow.ElectronWindow)({
++      appWindowForSender: (id: number) =>
++        Effect.succeed(id === 1 ? Option.some(window) : Option.none()),
++    });
+     return { window, setFullScreen, finishExit, layer };
+   };
+   const fromMainRenderer = { sender: { id: 1 } };
+diff --git a/apps/desktop/src/ipc/methods/window.ts b/apps/desktop/src/ipc/methods/window.ts
+index 47c93173823..722f1eb1d34 100644
+--- a/apps/desktop/src/ipc/methods/window.ts
++++ b/apps/desktop/src/ipc/methods/window.ts
+@@ -176,12 +176,18 @@ export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
+   }),
+ });
+ 
++const senderWindow = Effect.fn("desktop.ipc.window.senderWindow")(function* (
++  event: DesktopIpc.DesktopIpcInvokeEvent | undefined,
++) {
++  if (event === undefined) return Option.none<Electron.BrowserWindow>();
++  return yield* (yield* ElectronWindow.ElectronWindow).appWindowForSender(event.sender.id);
++});
++
+ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
+   channel: IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
+   result: Schema.Boolean,
+-  handler: Effect.fn("desktop.ipc.window.getWindowFullscreenState")(function* () {
+-    const electronWindow = yield* ElectronWindow.ElectronWindow;
+-    const window = yield* electronWindow.currentMainOrFirst;
++  handler: Effect.fn("desktop.ipc.window.getWindowFullscreenState")(function* (event) {
++    const window = yield* senderWindow(event);
+     return Option.isSome(window) && window.value.isFullScreen();
+   }),
+ });
+@@ -434,13 +440,8 @@ export const readMedia = DesktopIpc.makeIpcMethod({
+   payload: Schema.String,
+   result: Schema.NullOr(DesktopMediaReadSchema),
+   handler: Effect.fn("desktop.ipc.window.readMedia")(function* (url, event) {
+-    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+-    if (
+-      event === undefined ||
+-      Option.isNone(window) ||
+-      window.value.webContents.id !== event.sender.id ||
+-      !/^https?:$/.test(URL.parse(url)?.protocol ?? "")
+-    ) {
++    const window = yield* senderWindow(event);
++    if (Option.isNone(window) || !/^https?:$/.test(URL.parse(url)?.protocol ?? "")) {
+       return null;
+     }
+     const session = window.value.webContents.session;
+@@ -561,17 +562,9 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
+   payload: Schema.UndefinedOr(Schema.String),
+   result: Schema.Void,
+   handler: Effect.fn("desktop.ipc.window.pasteAsText")(function* (threadPopoutName, event) {
+-    const electronWindow = yield* ElectronWindow.ElectronWindow;
+-    const window = yield* electronWindow.main;
+-    if (
+-      event === undefined ||
+-      Option.isNone(window) ||
+-      window.value.isDestroyed() ||
+-      window.value.webContents.id !== event.sender.id
+-    ) {
+-      return;
+-    }
+-    // The app prepared one window for this paste: the main window, or the pop-out it names. The
++    const window = yield* senderWindow(event);
++    if (Option.isNone(window)) return;
++    // The app prepared one window for this paste: the window that asked, or the pop-out it names. The
+     // keyboard can move while the request is on its way, and another window is not prepared.
+     const target =
+       threadPopoutName === undefined
+@@ -589,21 +582,22 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
+   }),
+ });
+ 
++export const openWindow = DesktopIpc.makeIpcMethod({
++  channel: IpcChannels.OPEN_WINDOW_CHANNEL,
++  payload: Schema.Undefined,
++  result: Schema.Void,
++  handler: Effect.fn("desktop.ipc.window.openWindow")(function* () {
++    yield* (yield* DesktopWindow.DesktopWindow).openWindow;
++  }),
++});
++
+ export const revealWindow = DesktopIpc.makeIpcMethod({
+   channel: IpcChannels.REVEAL_WINDOW_CHANNEL,
+   payload: Schema.Undefined,
+   result: Schema.Void,
+   handler: Effect.fn("desktop.ipc.window.revealWindow")(function* (_input, event) {
+-    const electronWindow = yield* ElectronWindow.ElectronWindow;
+-    const window = yield* electronWindow.main;
+-    if (
+-      event === undefined ||
+-      Option.isNone(window) ||
+-      window.value.webContents.id !== event.sender.id
+-    ) {
+-      return;
+-    }
+-    yield* electronWindow.reveal(window.value);
++    const window = yield* senderWindow(event);
++    if (Option.isSome(window)) yield* (yield* ElectronWindow.ElectronWindow).reveal(window.value);
+   }),
+ });
+ 
+@@ -655,24 +649,16 @@ const htmlFullscreenState = (window: Electron.BrowserWindow) => {
+   return state;
+ };
+ 
+-// The main window keeps HTML fullscreen inside itself so preview guests stay in their webview,
++// An app window keeps HTML fullscreen inside itself so preview guests stay in their webview,
+ // so the app's own fullscreen elements, such as chat videos, take the screen here.
+ export const syncHtmlFullscreen = DesktopIpc.makeIpcMethod({
+   channel: IpcChannels.SYNC_HTML_FULLSCREEN_CHANNEL,
+   payload: Schema.Boolean,
+   result: Schema.Void,
+   handler: Effect.fn("desktop.ipc.window.syncHtmlFullscreen")(function* (fullscreen, event) {
+-    const electronWindow = yield* ElectronWindow.ElectronWindow;
+-    const main = yield* electronWindow.main;
+-    if (
+-      event === undefined ||
+-      Option.isNone(main) ||
+-      main.value.isDestroyed() ||
+-      main.value.webContents.id !== event.sender.id
+-    ) {
+-      return;
+-    }
+-    const window = main.value;
++    const sender = yield* senderWindow(event);
++    if (Option.isNone(sender)) return;
++    const window = sender.value;
+     const state = htmlFullscreenState(window);
+     if (fullscreen) {
+       // macOS reports fullscreen until its exit animation ends, and Electron queues the re-entry.
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index e70e31cd7d4..6c53991b93c 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -1,5 +1,6 @@
+ import type {
+   DesktopBridge,
++  DesktopPortForwardBridge,
+   DesktopPreviewAnnotationVoiceEvent,
+   DesktopPreviewFindResultEvent,
+   DesktopPreviewOpenLinkEvent,
+@@ -105,10 +106,31 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
+   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
+ }
+ 
++const isExtraWindow = process.argv.includes(IpcChannels.EXTRA_WINDOW_ARGUMENT);
++
+ // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
+ let cachedLocalEnvironmentEnabled: boolean | undefined;
+ 
+-contextBridge.exposeInMainWorld("desktopBridge", {
++const portForwards: DesktopPortForwardBridge = {
++  forwardPort: (environmentId, remotePort) =>
++    ipcRenderer.invoke(IpcChannels.PORT_FORWARD_START_CHANNEL, { environmentId, remotePort }),
++  stopPortForward: (environmentId, remotePort) =>
++    ipcRenderer.invoke(IpcChannels.PORT_FORWARD_STOP_CHANNEL, { environmentId, remotePort }),
++  listPortForwards: () => ipcRenderer.invoke(IpcChannels.PORT_FORWARD_LIST_CHANNEL),
++  sharesLoopback: (environmentId) =>
++    ipcRenderer.invoke(IpcChannels.PORT_FORWARD_SHARES_LOOPBACK_CHANNEL, { environmentId }),
++  onPortForwards: (listener) => {
++    const wrappedListener = (_event: Electron.IpcRendererEvent, forwards: unknown) => {
++      if (!Array.isArray(forwards)) return;
++      listener(forwards);
++    };
++    ipcRenderer.on(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, wrappedListener);
++    return () =>
++      ipcRenderer.removeListener(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, wrappedListener);
++  },
++};
++
++const bridge = {
+   connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
+   isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
+   restoreBundledFrontend: () => ipcRenderer.invoke(IpcChannels.RESTORE_BUNDLED_FRONTEND_CHANNEL),
+@@ -152,6 +174,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
+   },
+   flushLocalStorage: () => ipcRenderer.invoke(IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL),
++  openWindow: () => ipcRenderer.invoke(IpcChannels.OPEN_WINDOW_CHANNEL),
++  extraWindow: isExtraWindow,
+   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
+   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
+   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
+@@ -399,6 +423,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+       ipcRenderer.removeListener(IpcChannels.UPDATE_STATE_CHANNEL, wrappedListener);
+     };
+   },
++  portForwards,
++} satisfies DesktopBridge;
++
++// The main process keeps one host for browser guests, links and activation requests.
++const mainWindowBridge = {
+   webLinks: {
+     setReady: (ready) => ipcRenderer.invoke(IpcChannels.WEB_LINK_READY_CHANNEL, ready),
+     onOpen: (listener) => {
+@@ -431,6 +460,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+     },
+   },
+   preview: {
++    ...portForwards,
+     setForwardedShortcuts: (shortcuts) =>
+       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL, shortcuts),
+     createTab: (tabId, defaults) =>
+@@ -503,22 +533,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+     },
+     resolveTunnelAccess: (requestId, url) =>
+       ipcRenderer.invoke(IpcChannels.PREVIEW_TUNNEL_ACCESS_RESOLVE_CHANNEL, { requestId, url }),
+-    forwardPort: (environmentId, remotePort) =>
+-      ipcRenderer.invoke(IpcChannels.PORT_FORWARD_START_CHANNEL, { environmentId, remotePort }),
+-    stopPortForward: (environmentId, remotePort) =>
+-      ipcRenderer.invoke(IpcChannels.PORT_FORWARD_STOP_CHANNEL, { environmentId, remotePort }),
+-    listPortForwards: () => ipcRenderer.invoke(IpcChannels.PORT_FORWARD_LIST_CHANNEL),
+-    sharesLoopback: (environmentId) =>
+-      ipcRenderer.invoke(IpcChannels.PORT_FORWARD_SHARES_LOOPBACK_CHANNEL, { environmentId }),
+-    onPortForwards: (listener) => {
+-      const wrappedListener = (_event: Electron.IpcRendererEvent, forwards: unknown) => {
+-        if (!Array.isArray(forwards)) return;
+-        listener(forwards);
+-      };
+-      ipcRenderer.on(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, wrappedListener);
+-      return () =>
+-        ipcRenderer.removeListener(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, wrappedListener);
+-    },
+     setAnnotationTheme: (theme) =>
+       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_ANNOTATION_THEME_CHANNEL, { theme }),
+     setAnnotationSendEnabled: (tabId, enabled) =>
+@@ -618,4 +632,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
+     },
+   },
+-} satisfies DesktopBridge);
++} satisfies Pick<DesktopBridge, "webLinks" | "appActivation" | "preview">;
++
++contextBridge.exposeInMainWorld(
++  "desktopBridge",
++  isExtraWindow ? bridge : { ...bridge, ...mainWindowBridge },
++);
+diff --git a/apps/desktop/src/ssh/DesktopSshPasswordPrompts.test.ts b/apps/desktop/src/ssh/DesktopSshPasswordPrompts.test.ts
+index bff536c375d..59767347ed1 100644
+--- a/apps/desktop/src/ssh/DesktopSshPasswordPrompts.test.ts
++++ b/apps/desktop/src/ssh/DesktopSshPasswordPrompts.test.ts
+@@ -97,6 +97,11 @@ function layerElectronWindow(window: ReturnType<typeof makeTestWindow>["window"]
+       main: Effect.succeedSome(window as Electron.BrowserWindow),
+       currentMainOrFirst: Effect.succeedSome(window as Electron.BrowserWindow),
+       focusedMainOrFirst: Effect.succeedSome(window as Electron.BrowserWindow),
++      appWindows: Effect.succeed([window as Electron.BrowserWindow]),
++      recentAppWindow: Effect.succeedSome(window as Electron.BrowserWindow),
++      appWindowForSender: () => Effect.succeedNone,
++      addAppWindow: () => Effect.void,
++      markAppWindowUsed: () => Effect.void,
+       setMain: () => Effect.void,
+       clearMain: () => Effect.void,
+       prepareReveal: () => Effect.succeed(false),
+diff --git a/apps/desktop/src/ssh/DesktopSshPasswordPrompts.ts b/apps/desktop/src/ssh/DesktopSshPasswordPrompts.ts
+index 4167c3e14dd..bb9a8f69fb5 100644
+--- a/apps/desktop/src/ssh/DesktopSshPasswordPrompts.ts
++++ b/apps/desktop/src/ssh/DesktopSshPasswordPrompts.ts
+@@ -286,7 +286,7 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
+   const request: DesktopSshPasswordPrompts["Service"]["request"] = Effect.fn(
+     "desktop.sshPasswordPrompts.request",
+   )(function* (input) {
+-    const window = yield* electronWindow.main;
++    const window = yield* electronWindow.recentAppWindow;
+     if (Option.isNone(window)) {
+       return yield* new DesktopSshPromptWindowUnavailableError({
+         destination: input.destination,
+diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
+index f15e0a50585..e624396d2b1 100644
+--- a/apps/desktop/src/updates/updatesTestHarness.ts
++++ b/apps/desktop/src/updates/updatesTestHarness.ts
+@@ -147,6 +147,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+     main: Effect.succeedNone,
+     currentMainOrFirst: Effect.succeedNone,
+     focusedMainOrFirst: Effect.succeedNone,
++    appWindows: Effect.succeed([]),
++    recentAppWindow: Effect.succeedNone,
++    appWindowForSender: () => Effect.succeedNone,
++    addAppWindow: () => Effect.void,
++    markAppWindowUsed: () => Effect.void,
+     setMain: () => Effect.void,
+     clearMain: () => Effect.void,
+     prepareReveal: () => Effect.succeed(false),
+diff --git a/apps/desktop/src/window/DesktopApplicationMenu.test.ts b/apps/desktop/src/window/DesktopApplicationMenu.test.ts
+index 98949899163..4991bf46c61 100644
+--- a/apps/desktop/src/window/DesktopApplicationMenu.test.ts
++++ b/apps/desktop/src/window/DesktopApplicationMenu.test.ts
+@@ -102,6 +102,9 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
+     ensureMain: Effect.die("unexpected ensureMain"),
+     revealOrCreateMain: Effect.die("unexpected revealOrCreateMain"),
+     activate: Effect.void,
++    activateRecent: Effect.void,
++    openWindow: Effect.void,
++    reloadAll: Effect.void,
+     createMainIfBackendReady: Effect.void,
+     showConnectingSplash: Effect.void,
+     handleBackendReady: () => Effect.void,
+diff --git a/apps/desktop/src/window/DesktopApplicationMenu.ts b/apps/desktop/src/window/DesktopApplicationMenu.ts
+index fbdbcc5cb44..b3e0b16704f 100644
+--- a/apps/desktop/src/window/DesktopApplicationMenu.ts
++++ b/apps/desktop/src/window/DesktopApplicationMenu.ts
+@@ -68,6 +68,10 @@ const dispatchMenuAction = Effect.fn("desktop.menu.dispatchMenuAction")(function
+   });
+ });
+ 
++const openWindow = Effect.gen(function* () {
++  yield* (yield* DesktopWindow.DesktopWindow).openWindow;
++});
++
+ const zoomMainWindow = Effect.fn("desktop.menu.zoomMainWindow")(function* (
+   direction: DesktopWindow.MainWindowZoomDirection,
+ ): Effect.fn.Return<void, never, DesktopWindow.DesktopWindow> {
+@@ -216,7 +220,7 @@ const handleCheckForUpdatesClick = Effect.fn("desktop.menu.handleCheckForUpdates
+ 
+   // Opening a window before backend confirmation can strand it on failed auth bootstrap.
+   const desktopWindow = yield* DesktopWindow.DesktopWindow;
+-  yield* desktopWindow.activate;
++  yield* desktopWindow.activateRecent;
+   yield* checkForUpdatesFromMenu(checkLock);
+ });
+ 
+@@ -262,6 +266,9 @@ export const make = Effect.gen(function* () {
+     const checkForUpdatesClick = () => {
+       runMenuEffect("check-for-updates", handleCheckForUpdatesClick(updateCheckLock));
+     };
++    const newWindowClick = () => {
++      runMenuEffect("new-window", openWindow);
++    };
+     const settingsClick = () => {
+       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
+     };
+@@ -322,6 +329,9 @@ export const make = Effect.gen(function* () {
+       {
+         label: m(msg({ context: "menu bar title" })`File`),
+         submenu: [
++          // No accelerator: the renderer already binds every Cmd/Ctrl+N chord to a new thread.
++          { label: m(msg("New Window")), click: newWindowClick },
++          { type: "separator" },
+           ...(environment.platform === "darwin"
+             ? []
+             : [
+diff --git a/apps/desktop/src/window/DesktopTray.ts b/apps/desktop/src/window/DesktopTray.ts
+index 02c2447d107..8d749de9a5a 100644
+--- a/apps/desktop/src/window/DesktopTray.ts
++++ b/apps/desktop/src/window/DesktopTray.ts
+@@ -45,7 +45,7 @@ export const make = Effect.gen(function* () {
+ 
+   const activate = () => {
+     void runPromise(
+-      desktopWindow.activate.pipe(
++      desktopWindow.activateRecent.pipe(
+         Effect.catchCause((cause) => logWarning("failed to focus the desktop window", { cause })),
+       ),
+     );
+@@ -148,13 +148,13 @@ export const make = Effect.gen(function* () {
+     if (tray === null) return;
+     yield* Ref.set(state.closeToTray, false);
+     yield* destroyTray;
+-    const mainWindow = yield* electronWindow.currentMainOrFirst;
++    const recentWindow = yield* electronWindow.recentAppWindow;
+     if (
+-      Option.isSome(mainWindow) &&
+-      !mainWindow.value.isDestroyed() &&
+-      !mainWindow.value.isVisible()
++      Option.isSome(recentWindow) &&
++      !recentWindow.value.isDestroyed() &&
++      !recentWindow.value.isVisible()
+     ) {
+-      yield* desktopWindow.activate.pipe(
++      yield* desktopWindow.activateRecent.pipe(
+         Effect.catchCause((cause) =>
+           logWarning("failed to reveal the hidden desktop window", { cause }),
+         ),
+diff --git a/apps/desktop/src/window/DesktopWindow.test.ts b/apps/desktop/src/window/DesktopWindow.test.ts
+index 353b363a08d..bff09ab1228 100644
+--- a/apps/desktop/src/window/DesktopWindow.test.ts
++++ b/apps/desktop/src/window/DesktopWindow.test.ts
+@@ -28,7 +28,10 @@ vi.mock("electron", async (importOriginal) => ({
+         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+       },
+     ]),
+-    getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
++    getDisplayMatching: vi.fn(() => ({
++      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
++      workAreaSize: { width: 1024, height: 1040 },
++    })),
+   },
+ }));
+ 
+@@ -52,7 +55,11 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+ import * as ElectronShell from "../electron/ElectronShell.ts";
+ import * as ElectronTheme from "../electron/ElectronTheme.ts";
+ import * as ElectronWindow from "../electron/ElectronWindow.ts";
+-import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
++import {
++  EXTRA_WINDOW_ARGUMENT,
++  QUIT_SHORTCUT_CHANNEL,
++  SNAP_SHOT_EVENT_CHANNEL,
++} from "../ipc/channels.ts";
+ import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
+ import * as DesktopWindow from "./DesktopWindow.ts";
+ import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
+@@ -247,6 +254,8 @@ const desktopWindowBoundsEquivalence = Schema.toEquivalence(
+ 
+ function layerTest(input: {
+   readonly window: Electron.BrowserWindow;
++  /** Windows created after `window`, in order. */
++  readonly extraWindows?: Electron.BrowserWindow[];
+   readonly createCount: Ref.Ref<number>;
+   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
+   readonly createdWindowOptions?: Electron.BrowserWindowConstructorOptions[];
+@@ -312,14 +321,20 @@ function layerTest(input: {
+     useWindowsForLaunch: Effect.die("unexpected WSL Windows fallback"),
+   } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
+ 
++  let appWindows: Electron.BrowserWindow[] = [];
++  const addAppWindow = (window: Electron.BrowserWindow) =>
++    Effect.sync(() => {
++      appWindows = [window, ...appWindows];
++    });
++  const liveAppWindows = Effect.sync(() => appWindows.filter((window) => !window.isDestroyed()));
+   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
+     create: (options) =>
+       Effect.sync(() => {
+         input.createdWindowOptions?.push(options);
+       }).pipe(
+-        Effect.andThen(Ref.update(input.createCount, (count) => count + 1)),
+-        Effect.andThen(input.onWindowCreate ?? Effect.void),
+-        Effect.as(input.window),
++        Effect.andThen(Ref.getAndUpdate(input.createCount, (count) => count + 1)),
++        Effect.tap(() => input.onWindowCreate ?? Effect.void),
++        Effect.map((created) => input.extraWindows?.[created - 1] ?? input.window),
+       ),
+     main: Ref.get(input.mainWindow),
+     currentMainOrFirst: Ref.get(input.mainWindow).pipe(
+@@ -329,7 +344,16 @@ function layerTest(input: {
+       input.focusedWindow === undefined
+         ? Ref.get(input.mainWindow)
+         : Effect.succeedSome(input.focusedWindow),
+-    setMain: (window) => Ref.set(input.mainWindow, Option.some(window)),
++    appWindows: liveAppWindows,
++    recentAppWindow: Effect.gen(function* () {
++      const recent = (yield* liveAppWindows).find((window) => window.isVisible());
++      return recent === undefined ? yield* Ref.get(input.mainWindow) : Option.some(recent);
++    }),
++    appWindowForSender: () => Effect.succeedNone,
++    addAppWindow,
++    markAppWindowUsed: () => Effect.void,
++    setMain: (window) =>
++      Ref.set(input.mainWindow, Option.some(window)).pipe(Effect.andThen(addAppWindow(window))),
+     clearMain: () => Ref.set(input.mainWindow, Option.none()),
+     prepareReveal: () => Effect.succeed(false),
+     reveal: (window) => Effect.sync(() => input.onReveal?.(window)),
+@@ -1070,6 +1094,52 @@ describe("DesktopWindow", () => {
+     }),
+   );
+ 
++  it.effect("keeps the main window hidden behind extra windows and closes it with the last", () =>
++    Effect.gen(function* () {
++      const main = makeFakeBrowserWindow();
++      const extra = makeFakeBrowserWindow();
++      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
++      const previewHosts: Electron.BrowserWindow[] = [];
++      const layer = layerTest({
++        window: main.window,
++        extraWindows: [extra.window],
++        createCount: yield* Ref.make(0),
++        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
++        createdWindowOptions,
++        setPreviewMainWindow: (window) => Effect.sync(() => void previewHosts.push(window)),
++      });
++
++      yield* Effect.gen(function* () {
++        const desktopWindow = yield* DesktopWindow.DesktopWindow;
++        // Before the backend is ready there is nothing an extra window could load.
++        yield* desktopWindow.openWindow;
++        assert.strictEqual(createdWindowOptions.length, 0);
++        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
++        main.windowListeners.get("ready-to-show")?.();
++        yield* desktopWindow.openWindow;
++
++        const options = createdWindowOptions[1];
++        assert.deepEqual([options?.x, options?.y], [24, 24]);
++        assert.strictEqual(options?.webPreferences?.webviewTag, false);
++        assert.deepEqual(options?.webPreferences?.additionalArguments, [EXTRA_WINDOW_ARGUMENT]);
++        assert.deepEqual(previewHosts, [main.window]);
++
++        const preventDefault = vi.fn();
++        main.windowListeners.get("close")?.({ preventDefault });
++        assert.strictEqual(preventDefault.mock.calls.length, 1);
++        assert.strictEqual(main.hide.mock.calls.length, 1);
++
++        extra.windowListeners.get("close")?.({ preventDefault });
++        assert.strictEqual(preventDefault.mock.calls.length, 1);
++        extra.isDestroyed.mockReturnValue(true);
++        const closed = Promise.withResolvers<void>();
++        main.close.mockImplementation(() => closed.resolve());
++        extra.windowListeners.get("closed")?.();
++        yield* Effect.promise(() => closed.promise);
++      }).pipe(Effect.provide(layer));
++    }),
++  );
++
+   it.effect("opens only web links from popups and declines external-protocol navigations", () =>
+     Effect.gen(function* () {
+       const fakeWindow = makeFakeBrowserWindow();
+diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
+index 718d36bb887..4a355ec9173 100644
+--- a/apps/desktop/src/window/DesktopWindow.ts
++++ b/apps/desktop/src/window/DesktopWindow.ts
+@@ -31,6 +31,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
+ import * as ElectronTheme from "../electron/ElectronTheme.ts";
+ import * as ElectronWindow from "../electron/ElectronWindow.ts";
+ import {
++  EXTRA_WINDOW_ARGUMENT,
+   MENU_ACTION_CHANNEL,
+   QUIT_SHORTCUT_CHANNEL,
+   SNAP_SHOT_EVENT_CHANNEL,
+@@ -58,7 +59,7 @@ import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
+ import { watchMacKeyHold } from "./MacKeyHold.ts";
+ import { makeQuitShortcutHandler } from "./QuitHold.ts";
+ import { copyContextMenuImage } from "./ContextMenuImage.ts";
+-import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
++import { installRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
+ import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
+ import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
+ import { renderHtml } from "../DesktopHtml.ts";
+@@ -108,6 +109,7 @@ const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linu
+ const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
+ const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
+ const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
++const EXTRA_WINDOW_OFFSET_PX = 24;
+ // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
+ const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
+ const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
+@@ -139,6 +141,9 @@ export type DesktopWindowError =
+   | ElectronWindow.ElectronWindowCreateError
+   | PreviewManager.PreviewManagerError;
+ 
++/** An extra window runs the whole app, but leaves what only one page can host to the main window. */
++type AppWindowRole = "main" | "extra";
++
+ export type MainWindowZoomDirection = "in" | "out" | "reset";
+ export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevTools";
+ 
+@@ -149,6 +154,11 @@ export class DesktopWindow extends Context.Service<
+     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
+     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
+     readonly activate: Effect.Effect<void, DesktopWindowError>;
++    /** Brings back the app window used last, which may be an extra one. */
++    readonly activateRecent: Effect.Effect<void, DesktopWindowError>;
++    /** Opens an extra app window, or the main window when that one is not on screen. */
++    readonly openWindow: Effect.Effect<void, DesktopWindowError>;
++    readonly reloadAll: Effect.Effect<void>;
+     readonly createMainIfBackendReady: Effect.Effect<void, DesktopWindowError>;
+     readonly showConnectingSplash: Effect.Effect<void>;
+     readonly handleBackendReady: (httpBaseUrl: URL) => Effect.Effect<void, DesktopWindowError>;
+@@ -162,7 +172,7 @@ export class DesktopWindow extends Context.Service<
+     readonly dispatchSnapShotEvent: (
+       event: DesktopSnapShotEvent,
+     ) => Effect.Effect<void, DesktopWindowError>;
+-    // Electron zoom roles target focused guests; zoomMain must always target the app.
++    // Electron zoom roles target focused guests; zoomMain must always target an app window.
+     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
+     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
+     readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
+@@ -255,6 +265,16 @@ function normalBoundsOnWindowDisplay(
+   };
+ }
+ 
++function extraWindowBounds(source: Electron.BrowserWindow): DisplayBounds {
++  const bounds = source.getNormalBounds();
++  const { workArea } = Electron.screen.getDisplayMatching(bounds);
++  return normalBoundsOnWindowDisplay(
++    { ...bounds, x: bounds.x + EXTRA_WINDOW_OFFSET_PX, y: bounds.y + EXTRA_WINDOW_OFFSET_PX },
++    workArea,
++    [workArea],
++  );
++}
++
+ function readDisplayBoundsOrEmpty(): readonly (DisplayBounds & Pick<Electron.Display, "id">)[] {
+   try {
+     return Electron.screen.getAllDisplays().map(({ bounds, id }) => ({ ...bounds, id }));
+@@ -556,11 +576,21 @@ export const make = Effect.gen(function* () {
+     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
+   );
+   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
+-  let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
+-  // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
++  // One handler serves the session, so every app window shares it until the last one closes.
++  const remoteRequestWebContentsIds = new Set<number>();
++  let detachRemoteRequestHeaders = () => {};
++  // The main window hosts browser tabs, links and notifications for every app window, so closing
++  // it before the others only hides it. It then closes with the last of them.
++  let mainClosesWithLastExtraWindow = false;
++  // A thread pop-out is an empty window an app renderer draws into, so it shares that page's
+   // process and state. One IPC call from the app's top frame buys one window with that name.
+   const allowedThreadPopoutNames = new Set<string>();
+-  const threadPopouts = new Map<string, Electron.BrowserWindow>();
++  const threadPopouts = new Map<
++    string,
++    { readonly popout: Electron.BrowserWindow; readonly owner: Electron.BrowserWindow }
++  >();
++  const threadPopoutsOf = (owner: Electron.BrowserWindow) =>
++    [...threadPopouts.values()].flatMap((entry) => (entry.owner === owner ? [entry.popout] : []));
+   // The theme as of the last sync, for the title bar of a pop-out opened after it.
+   let shouldUseDarkColors = false;
+ 
+@@ -583,6 +613,22 @@ export const make = Effect.gen(function* () {
+ 
+   const currentMainWindow = electronWindow.currentMainOrFirst.pipe(Effect.flatMap(withoutSplash));
+ 
++  // Without a main window, ElectronWindow falls back to windows that do not run the app.
++  const recentAppWindow = Effect.gen(function* () {
++    const main = yield* electronWindow.main;
++    return Option.isSome(main) ? yield* electronWindow.recentAppWindow : main;
++  });
++
++  const hasExtraWindows = electronWindow.appWindows.pipe(
++    Effect.map((windows) => windows.length > 1),
++  );
++
++  const closeMainAfterLastExtraWindow = Effect.gen(function* () {
++    if (!mainClosesWithLastExtraWindow || (yield* Ref.get(desktopState.quitting))) return;
++    const main = yield* electronWindow.main;
++    if (Option.isSome(main) && !(yield* hasExtraWindows)) main.value.close();
++  });
++
+   const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
+     window: Electron.BrowserWindow,
+     direction: MainWindowZoomDirection,
+@@ -591,8 +637,11 @@ export const make = Effect.gen(function* () {
+     webContents.setZoomLevel(
+       direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
+     );
+-    if (environment.platform === "darwin") syncMacosWindowButtons(window);
+-    for (const popout of threadPopouts.values()) {
++    if (environment.platform === "darwin") {
++      // Chromium zooms by origin, so the other app windows have just zoomed too.
++      for (const appWindow of yield* electronWindow.appWindows) syncMacosWindowButtons(appWindow);
++    }
++    for (const { popout } of threadPopouts.values()) {
+       popout.webContents.setZoomLevel(webContents.getZoomLevel());
+       if (environment.platform === "darwin") syncMacosWindowButtons(popout);
+     }
+@@ -600,18 +649,19 @@ export const make = Effect.gen(function* () {
+     yield* previewManager.reapplyZoom();
+   });
+ 
+-  const createWindow = Effect.fn("desktop.window.createWindow")(function* (): Effect.fn.Return<
+-    Option.Option<Electron.BrowserWindow>,
+-    DesktopWindowError
+-  > {
++  const createWindow = Effect.fn("desktop.window.createWindow")(function* (
++    role: AppWindowRole,
++  ): Effect.fn.Return<Option.Option<Electron.BrowserWindow>, DesktopWindowError> {
+     if (yield* Ref.get(desktopState.quitting)) return Option.none();
++    const isMain = role === "main";
++    yield* Effect.annotateCurrentSpan({ role });
+     yield* previewManager.getBrowserSession();
+     const applicationUrl = getDesktopUrl(environment.isDevelopment);
+     const iconPaths = yield* assets.iconPaths;
+     const iconOption = getIconOption(iconPaths, environment.platform);
+     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+     const persistedSettings = yield* desktopSettings.get;
+-    const persistedBounds = persistedSettings.mainWindowBounds;
++    const persistedBounds = isMain ? persistedSettings.mainWindowBounds : null;
+     const displayBoundsResult = yield* Effect.sync(() => {
+       try {
+         return {
+@@ -628,37 +678,46 @@ export const make = Effect.gen(function* () {
+         : yield* logWindowWarning("failed to read connected displays; using defaults", {
+             cause: displayBoundsResult.cause,
+           }).pipe(Effect.as<readonly Electron.Rectangle[]>([]));
+-    const initialBounds = resolveInitialMainWindowBounds(persistedBounds, displayBounds);
++    const recentWindow = isMain
++      ? Option.none<Electron.BrowserWindow>()
++      : yield* electronWindow.recentAppWindow;
++    const initialBounds = Option.isSome(recentWindow)
++      ? extraWindowBounds(recentWindow.value)
++      : resolveInitialMainWindowBounds(persistedBounds, displayBounds);
+     const restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;
+     if (persistedBounds !== null && initialBounds === DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE) {
+       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
+     }
+     if (yield* Ref.get(desktopState.quitting)) return Option.none();
+-    const window = yield* electronWindow.create({
+-      ...initialBounds,
+-      minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
+-      minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
+-      show: false,
+-      autoHideMenuBar: true,
+-      ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
+-      backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+-      ...iconOption,
+-      title: environment.displayName,
+-      ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+-      webPreferences: {
+-        preload: environment.preloadPath,
+-        scrollBounce: true,
+-        // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
+-        backgroundThrottling: false,
+-        contextIsolation: true,
+-        nodeIntegration: false,
+-        sandbox: true,
+-        webviewTag: true,
+-        // Guest fullscreen propagates to the embedder; both must opt out to keep it inside the webview.
+-        // The app's own fullscreen elements reach OS fullscreen through syncHtmlFullscreen.
+-        disableHtmlFullscreenWindowResize: true,
++    const window = yield* electronWindow.create(
++      {
++        ...initialBounds,
++        minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
++        minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
++        show: false,
++        autoHideMenuBar: true,
++        ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
++        backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
++        ...iconOption,
++        title: environment.displayName,
++        ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
++        webPreferences: {
++          preload: environment.preloadPath,
++          scrollBounce: true,
++          // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
++          backgroundThrottling: false,
++          contextIsolation: true,
++          nodeIntegration: false,
++          sandbox: true,
++          webviewTag: isMain,
++          ...(isMain ? {} : { additionalArguments: [EXTRA_WINDOW_ARGUMENT] }),
++          // Guest fullscreen propagates to the embedder; both must opt out to keep it inside the webview.
++          // The app's own fullscreen elements reach OS fullscreen through syncHtmlFullscreen.
++          disableHtmlFullscreenWindowResize: true,
++        },
+       },
+-    });
++      { auxiliary: !isMain },
++    );
+     if (yield* Ref.get(desktopState.quitting)) {
+       yield* electronWindow.destroyAll;
+       return Option.none();
+@@ -672,7 +731,7 @@ export const make = Effect.gen(function* () {
+     }
+     let boundsPersistFiber: Fiber.Fiber<void, never> | undefined;
+     let pendingBoundsPersistFiber: Fiber.Fiber<void, never> | undefined;
+-    let boundsPersistenceEnabled = persistedBounds === null || restoredPersistedBounds;
++    let boundsPersistenceEnabled = isMain && (persistedBounds === null || restoredPersistedBounds);
+     const readPersistableState = makeWindowStateReader(
+       window,
+       restoredPersistedBounds
+@@ -707,6 +766,7 @@ export const make = Effect.gen(function* () {
+     const scheduleBoundsPersist = () => {
+       const state = readPersistableState();
+       lastDisplayId = state?.displayId;
++      if (!isMain) return;
+       if (
+         !boundsPersistenceEnabled &&
+         (state === null ||
+@@ -749,9 +809,10 @@ export const make = Effect.gen(function* () {
+         fiber === undefined ? Effect.void : Fiber.join(fiber).pipe(Effect.asVoid),
+       ),
+     );
+-    flushMainWindowBounds = flushBoundsPersist;
+-
+-    yield* previewManager.setMainWindow(window);
++    if (isMain) {
++      flushMainWindowBounds = flushBoundsPersist;
++      yield* previewManager.setMainWindow(window);
++    }
+     if (yield* Ref.get(desktopState.quitting)) {
+       yield* electronWindow.destroyAll;
+       return Option.none();
+@@ -998,17 +1059,18 @@ export const make = Effect.gen(function* () {
+       },
+       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
+       concealWindow: () => {
+-        concealPendingQuitWindow(window);
+-        for (const popout of threadPopouts.values()) {
+-          concealPendingQuitWindow(popout);
++        for (const appWindow of runSync(electronWindow.appWindows)) {
++          concealPendingQuitWindow(appWindow);
+         }
++        for (const { popout } of threadPopouts.values()) concealPendingQuitWindow(popout);
+       },
+       quit: () => {
+         void runPromise(electronApp.quit);
+       },
+     });
+     window.webContents.on("did-create-window", (popout, { frameName }) => {
+-      threadPopouts.set(frameName, popout);
++      threadPopouts.set(frameName, { popout, owner: window });
++      popout.on("focus", () => runFork(electronWindow.markAppWindowUsed(window)));
+       // The app runs in this window's page. A covered or minimized page stops its frames,
+       // timers and resize observers, which would freeze every pop-out it draws.
+       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
+@@ -1063,14 +1125,14 @@ export const make = Effect.gen(function* () {
+       });
+       popout.once("closed", () => {
+         threadPopouts.delete(frameName);
+-        if (threadPopouts.size === 0 && !window.isDestroyed()) {
++        if (threadPopoutsOf(window).length === 0 && !window.isDestroyed()) {
+           holdBackgroundThrottlingOff(window.webContents, "thread-popouts", false);
+         }
+       });
+     });
+     // A pop-out is empty once the page that draws it reloads, crashes or closes.
+     const closeThreadPopouts = () => {
+-      for (const popout of threadPopouts.values()) popout.destroy();
++      for (const popout of threadPopoutsOf(window)) popout.destroy();
+     };
+     // A committed load replaces the page. A link that `will-navigate` cancels does not.
+     window.webContents.on("did-navigate", closeThreadPopouts);
+@@ -1170,6 +1232,10 @@ export const make = Effect.gen(function* () {
+       if (yield* Ref.get(desktopState.quitting)) return false;
+       return yield* Ref.get(desktopState.closeToTray);
+     });
++    const hideMainOnClose = Effect.gen(function* () {
++      if (yield* Ref.get(desktopState.quitting)) return false;
++      return yield* hasExtraWindows;
++    });
+     let sessionEnding = false;
+     // A session-end query can be canceled; bypass the tray only once logoff is final.
+     window.on("session-end", () => {
+@@ -1177,7 +1243,23 @@ export const make = Effect.gen(function* () {
+     });
+     let trayHostCheck: "none" | "pending" | "missing" = "none";
+     window.on("close", (event) => {
++      if (!isMain) return;
+       runFork(flushBoundsPersist);
++      if (!sessionEnding && runSync(hideMainOnClose)) {
++        event.preventDefault();
++        mainClosesWithLastExtraWindow = true;
++        closeThreadPopouts();
++        if (environment.platform === "darwin" && window.isFullScreen()) {
++          // Hiding a full screen window leaves its empty Space on screen.
++          window.once("leave-full-screen", () => {
++            if (!window.isDestroyed()) window.hide();
++          });
++          window.setFullScreen(false);
++        } else {
++          window.hide();
++        }
++        return;
++      }
+       if (sessionEnding || trayHostCheck === "missing" || !runSync(shouldHideOnClose)) return;
+       event.preventDefault();
+       if (environment.platform !== "linux") {
+@@ -1217,6 +1299,11 @@ export const make = Effect.gen(function* () {
+     }
+     window.on("hide", sendHiddenState);
+     window.on("show", sendHiddenState);
++    if (isMain) {
++      window.on("show", () => {
++        mainClosesWithLastExtraWindow = false;
++      });
++    }
+ 
+     if (environment.platform === "darwin") {
+       // scheduleBoundsPersist has just read the display for the same maximize event.
+@@ -1385,7 +1472,7 @@ export const make = Effect.gen(function* () {
+       firstRevealComplete = true;
+       pendingMainReveals.delete(window);
+       window.webContents.setBackgroundThrottling(true);
+-      if (persistedSettings.mainWindowMaximized) window.maximize();
++      if (isMain && persistedSettings.mainWindowMaximized) window.maximize();
+       yield* electronWindow.reveal(window);
+       yield* dismissConnectingSplash;
+     });
+@@ -1395,43 +1482,43 @@ export const make = Effect.gen(function* () {
+       void runPromise(revealWhenReady);
+     });
+ 
+-    // Desktop IPC only answers the main window, so register it before its renderer can call in.
+-    yield* electronWindow.setMain(window);
+-    remoteRequestHeaderOwner = window;
+-    const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
+-      window.webContents.session,
+-      {
++    // Desktop IPC only answers app windows, so register it before its renderer can call in.
++    yield* isMain ? electronWindow.setMain(window) : electronWindow.addAppWindow(window);
++    const webContentsId = window.webContents.id;
++    if (remoteRequestWebContentsIds.size === 0) {
++      detachRemoteRequestHeaders = installRemoteRequestHeaderPolicy(window.webContents.session, {
+         desktopOrigin: getDesktopOrigin(environment.isDevelopment),
+-        mainWebContentsId: window.webContents.id,
++        webContentsIds: remoteRequestWebContentsIds,
+         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
+         devServerOrigin: Option.getOrUndefined(
+           Option.map(environment.devServerUrl, (url) => url.origin),
+         ),
+         isDevelopment: environment.isDevelopment,
+-      },
+-    );
++      });
++    }
++    remoteRequestWebContentsIds.add(webContentsId);
+     loadApplication();
+-    if (environment.isDevelopment) {
++    if (environment.isDevelopment && isMain) {
+       window.webContents.openDevTools({ mode: "detach" });
+     }
+ 
+     window.on("closed", () => {
+       closeThreadPopouts();
+-      if (!backendHasStarted) mainClosedDuringStartup = true;
++      if (isMain && !backendHasStarted) mainClosedDuringStartup = true;
+       clearDevelopmentLoadRetry();
+       clearBoundsPersist();
+-      if (remoteRequestHeaderOwner === window) {
+-        remoteRequestHeaderOwner = null;
+-        detachRemoteRequestHeaders();
+-      }
+-      void runPromise(electronWindow.clearMain(Option.some(window)));
++      remoteRequestWebContentsIds.delete(webContentsId);
++      if (remoteRequestWebContentsIds.size === 0) detachRemoteRequestHeaders();
++      void runPromise(
++        isMain ? electronWindow.clearMain(Option.some(window)) : closeMainAfterLastExtraWindow,
++      );
+     });
+ 
+     return Option.some(window);
+   });
+ 
+   const createMain = Effect.gen(function* () {
+-    const window = yield* createWindow();
++    const window = yield* createWindow("main");
+     if (Option.isSome(window)) {
+       mainClosedDuringStartup = false;
+       yield* logWindowInfo("main window created");
+@@ -1544,11 +1631,15 @@ export const make = Effect.gen(function* () {
+   const dispatchRendererEvent = Effect.fn("desktop.window.dispatchRendererEvent")(function* (
+     channel: string,
+     payload: unknown,
+-    { reveal = true }: { readonly reveal?: boolean } = {},
++    {
++      reveal = true,
++      toRecentWindow = false,
++    }: { readonly reveal?: boolean; readonly toRecentWindow?: boolean } = {},
+   ) {
+     if (yield* Ref.get(desktopState.quitting)) return;
+-    // Only the main renderer loads the app preload that listens on these channels.
+-    const existingWindow = yield* electronWindow.main;
++    // Only app renderers load the preload that listens on these channels.
++    const main = yield* electronWindow.main;
++    const existingWindow = toRecentWindow ? yield* recentAppWindow : main;
+     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
+     const window = Option.isSome(existingWindow) ? existingWindow : yield* ensureMain;
+     if (Option.isNone(window) || window.value.isDestroyed()) return;
+@@ -1576,9 +1667,51 @@ export const make = Effect.gen(function* () {
+ 
+   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+   yield* powerMonitor.onSimpleEvent("resume", () => {
+-    runFork(dispatchRendererEvent(SYSTEM_RESUME_CHANNEL, undefined, { reveal: false }));
++    runFork(electronWindow.sendAll(SYSTEM_RESUME_CHANNEL));
+   });
+ 
++  const activate = Effect.gen(function* () {
++    if (yield* Ref.get(desktopState.quitting)) return;
++    const existingWindow = yield* currentMainWindow;
++    if (Option.isSome(existingWindow)) {
++      yield* revealMain(existingWindow.value);
++      return;
++    }
++    if (mainClosedDuringStartup) {
++      yield* ensureMain;
++      return;
++    }
++    const backendReady = yield* Ref.get(backendReadyRef);
++    if (!backendReady) {
++      const splash = yield* Ref.get(splashWindowRef);
++      if (Option.isSome(splash)) {
++        yield* electronWindow.reveal(splash.value);
++        return;
++      }
++    }
++    yield* createMainIfBackendReady;
++  }).pipe(Effect.withSpan("desktop.window.activate"));
++
++  const activateRecent = Effect.gen(function* () {
++    if (yield* Ref.get(desktopState.quitting)) return;
++    if (!(yield* hasExtraWindows)) return yield* activate;
++    const recent = yield* electronWindow.recentAppWindow;
++    if (Option.isSome(recent)) yield* revealMain(recent.value);
++  }).pipe(Effect.withSpan("desktop.window.activateRecent"));
++
++  const openWindow = Effect.gen(function* () {
++    if (yield* Ref.get(desktopState.quitting)) return;
++    const main = yield* electronWindow.main;
++    const mainOnScreen =
++      Option.isSome(main) &&
++      !pendingMainReveals.has(main.value) &&
++      (main.value.isVisible() || main.value.isMinimized());
++    // A page loaded before the backend confirms itself can be stranded on failed auth.
++    if (!mainOnScreen || (yield* waitingForBackend)) return yield* activate;
++    yield* createWindow("extra");
++    yield* logWindowInfo("extra window created");
++  }).pipe(Effect.withSpan("desktop.window.openWindow"));
++
+   return DesktopWindow.of({
+     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
+     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
+@@ -1589,27 +1722,9 @@ export const make = Effect.gen(function* () {
+         yield* electronWindow.prepareReveal(existingWindow.value);
+       }
+     }),
+-    activate: Effect.gen(function* () {
+-      if (yield* Ref.get(desktopState.quitting)) return;
+-      const existingWindow = yield* currentMainWindow;
+-      if (Option.isSome(existingWindow)) {
+-        yield* revealMain(existingWindow.value);
+-        return;
+-      }
+-      if (mainClosedDuringStartup) {
+-        yield* ensureMain;
+-        return;
+-      }
+-      const backendReady = yield* Ref.get(backendReadyRef);
+-      if (!backendReady) {
+-        const splash = yield* Ref.get(splashWindowRef);
+-        if (Option.isSome(splash)) {
+-          yield* electronWindow.reveal(splash.value);
+-          return;
+-        }
+-      }
+-      yield* createMainIfBackendReady;
+-    }).pipe(Effect.withSpan("desktop.window.activate")),
++    activate,
++    activateRecent,
++    openWindow,
+     createMainIfBackendReady,
+     showConnectingSplash,
+     handleBackendReady: Effect.fn("desktop.window.handleBackendReady")(function* (httpBaseUrl) {
+@@ -1626,7 +1741,10 @@ export const make = Effect.gen(function* () {
+     ),
+     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {
+       yield* Effect.annotateCurrentSpan({ action });
+-      yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, options);
++      yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, {
++        ...options,
++        toRecentWindow: true,
++      });
+     }),
+     dispatchSnapShotEvent: Effect.fn("desktop.window.dispatchSnapShotEvent")(function* (event) {
+       yield* Effect.annotateCurrentSpan({
+@@ -1639,7 +1757,7 @@ export const make = Effect.gen(function* () {
+     }),
+     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
+       yield* Effect.annotateCurrentSpan({ direction });
+-      const window = yield* electronWindow.main;
++      const window = yield* recentAppWindow;
+       if (Option.isNone(window) || window.value.isDestroyed()) {
+         return;
+       }
+@@ -1651,30 +1769,36 @@ export const make = Effect.gen(function* () {
+       });
+     }),
+     revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {
+-      const popout = threadPopouts.get(name);
++      const popout = threadPopouts.get(name)?.popout;
+       if (popout && !popout.isDestroyed()) yield* electronWindow.reveal(popout);
+     }),
+     threadPopout: Effect.fn("desktop.window.threadPopout")(function* (name) {
+-      const popout = yield* Effect.sync(() => threadPopouts.get(name));
++      const popout = yield* Effect.sync(() => threadPopouts.get(name)?.popout);
+       return Option.filter(Option.fromNullishOr(popout), (open) => !open.isDestroyed());
+     }),
+     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
+       yield* Effect.annotateCurrentSpan({ command });
+       // A focused OAuth popup must not receive the app's Reload command.
+-      const window = yield* electronWindow.main;
++      const window = yield* recentAppWindow;
+       if (Option.isNone(window) || window.value.isDestroyed()) return;
+       const webContents = window.value.webContents;
+       if (command === "reload") webContents.reload();
+       else if (command === "forceReload") webContents.reloadIgnoringCache();
+       else webContents.toggleDevTools();
+     }),
++    reloadAll: electronWindow.appWindows.pipe(
++      Effect.map((windows) => {
++        for (const window of windows) window.webContents.reloadIgnoringCache();
++      }),
++      Effect.withSpan("desktop.window.reloadAll"),
++    ),
+     syncAppearance: Effect.gen(function* () {
+       shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
+         syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
+       );
+       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
+-      for (const popout of threadPopouts.values()) {
++      for (const { popout } of threadPopouts.values()) {
+         yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+       }
+     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
+diff --git a/apps/desktop/src/window/RemoteRequestHeaders.test.ts b/apps/desktop/src/window/RemoteRequestHeaders.test.ts
+index 5b9683f2b3c..a65858e32ed 100644
+--- a/apps/desktop/src/window/RemoteRequestHeaders.test.ts
++++ b/apps/desktop/src/window/RemoteRequestHeaders.test.ts
+@@ -2,12 +2,12 @@ import { assert, describe, it } from "@effect/vitest";
+ 
+ import {
+   stripDesktopOriginHeaders,
+-  type MainWindowRequestHeaderPolicy,
++  type AppWindowRequestHeaderPolicy,
+ } from "./RemoteRequestHeaders.ts";
+ 
+-const packagedPolicy: MainWindowRequestHeaderPolicy = {
++const packagedPolicy: AppWindowRequestHeaderPolicy = {
+   desktopOrigin: "t3code://app",
+-  mainWebContentsId: 42,
++  webContentsIds: new Set([42]),
+   clerkFrontendApiHostname: "clerk.t3.codes",
+   isDevelopment: false,
+ };
+diff --git a/apps/desktop/src/window/RemoteRequestHeaders.ts b/apps/desktop/src/window/RemoteRequestHeaders.ts
+index 61df4c35351..38212bdaf09 100644
+--- a/apps/desktop/src/window/RemoteRequestHeaders.ts
++++ b/apps/desktop/src/window/RemoteRequestHeaders.ts
+@@ -5,15 +5,16 @@ import type * as Electron from "electron";
+ // `*://` matches only http and https, so WebSocket schemes are listed separately.
+ const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"];
+ 
+-export interface MainWindowRequestHeaderPolicy {
++export interface AppWindowRequestHeaderPolicy {
+   readonly desktopOrigin: string;
+-  readonly mainWebContentsId: number;
++  /** Read on every request, so the owner can add and remove windows. */
++  readonly webContentsIds: ReadonlySet<number>;
+   readonly clerkFrontendApiHostname?: string | undefined;
+   readonly devServerOrigin?: string | undefined;
+   readonly isDevelopment: boolean;
+ }
+ 
+-export interface MainWindowRequestHeaderDetails {
++export interface AppWindowRequestHeaderDetails {
+   readonly url: string;
+   readonly webContentsId?: number | undefined;
+   readonly frame?: { readonly parent: unknown } | null | undefined;
+@@ -48,7 +49,7 @@ function toHttpOrigin(url: URL): string {
+   return url.origin;
+ }
+ 
+-function isSubframe(details: MainWindowRequestHeaderDetails): boolean {
++function isSubframe(details: AppWindowRequestHeaderDetails): boolean {
+   try {
+     return details.frame != null && details.frame.parent !== null;
+   } catch {
+@@ -69,7 +70,7 @@ function hasExactDesktopOriginHeader(
+   return matched;
+ }
+ 
+-function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
++function shouldPreserveOriginHeader(policy: AppWindowRequestHeaderPolicy, url: URL): boolean {
+   const hostname = normalizeHostname(url.hostname);
+   if (
+     policy.clerkFrontendApiHostname !== undefined &&
+@@ -86,13 +87,15 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url:
+ 
+ /**
+  * Strips Electron's synthetic `Origin` (`t3code://app`) and `Sec-Fetch-*` headers on outbound
+- * main-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
++ * app-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
+  */
+ export function stripDesktopOriginHeaders(
+-  policy: MainWindowRequestHeaderPolicy,
+-  details: MainWindowRequestHeaderDetails,
++  policy: AppWindowRequestHeaderPolicy,
++  details: AppWindowRequestHeaderDetails,
+ ): Record<string, string> | undefined {
+-  if (details.webContentsId !== policy.mainWebContentsId) return undefined;
++  if (details.webContentsId === undefined || !policy.webContentsIds.has(details.webContentsId)) {
++    return undefined;
++  }
+   if (isSubframe(details)) return undefined;
+   if (!hasExactDesktopOriginHeader(details.requestHeaders, policy.desktopOrigin)) {
+     return undefined;
+@@ -112,9 +115,9 @@ export function stripDesktopOriginHeaders(
+   return nextHeaders;
+ }
+ 
+-export function installMainWindowRemoteRequestHeaderPolicy(
++export function installRemoteRequestHeaderPolicy(
+   session: Pick<Electron.Session, "webRequest">,
+-  policy: MainWindowRequestHeaderPolicy,
++  policy: AppWindowRequestHeaderPolicy,
+ ): () => void {
+   session.webRequest.onBeforeSendHeaders(
+     { urls: REMOTE_REQUEST_URL_PATTERNS },
+diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
+index 979f2ec5930..f03b70b504c 100644
+--- a/apps/web/src/appInit.tsx
++++ b/apps/web/src/appInit.tsx
+@@ -321,7 +321,8 @@ export function startAppServices(): AppRouter {
+   }
+   void whenLocaleReady().then(() => startDocumentTitle(router));
+   startKeybindingsUpdateToasts();
+-  startThreadNotifications(appAtomRegistry, router);
++  // The main window notifies for every window, and keeps running when it is closed before them.
++  if (window.desktopBridge?.extraWindow !== true) startThreadNotifications(appAtomRegistry, router);
+   startHostEnvironmentLookup();
+   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
+     immediate: true,
+diff --git a/apps/web/src/browser/ElectronBrowserHost.browser.test.tsx b/apps/web/src/browser/ElectronBrowserHost.browser.test.tsx
+index bcbe97758d5..da62f734e13 100644
+--- a/apps/web/src/browser/ElectronBrowserHost.browser.test.tsx
++++ b/apps/web/src/browser/ElectronBrowserHost.browser.test.tsx
+@@ -5,7 +5,7 @@ import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+ import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+ import { describe, expect, it, vi } from "vite-plus/test";
+ 
+-import { act, fakeTimers, render } from "../../test/render";
++import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+ 
+ const mocks = vi.hoisted(() => ({
+   getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
+@@ -82,8 +82,10 @@ function setup(): Disposable {
+     webPreferences: "contextIsolation=yes",
+     preloadUrl: null,
+   });
++  const bridge = stubGlobal("desktopBridge", { preview: {}, getWindowZoomFactor: () => 1 });
+   return {
+     [Symbol.dispose]() {
++      bridge[Symbol.dispose]();
+       resetPreviewStateForTests();
+       __resetClientSettingsPersistenceForTests();
+     },
+diff --git a/apps/web/src/browser/ElectronBrowserHost.tsx b/apps/web/src/browser/ElectronBrowserHost.tsx
+index 5dbe6db5832..755163cc753 100644
+--- a/apps/web/src/browser/ElectronBrowserHost.tsx
++++ b/apps/web/src/browser/ElectronBrowserHost.tsx
+@@ -9,13 +9,13 @@ import { type ComponentProps, useState } from "react";
+ 
+ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+ 
+-import { isElectron } from "~/env";
+ import { useClientSettingsHydrated } from "~/hooks/useSettings";
+ import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
+ import {
+   readActivePreviewSessions,
+   type ThreadPreviewState,
+   useActivePreviewSessions,
++  isPreviewSupportedInRuntime,
+ } from "~/previewStateStore";
+ import { appAtomRegistry } from "~/rpc/atomRegistry";
+ import { previewEnvironment } from "~/state/preview";
+@@ -134,7 +134,7 @@ export function ElectronBrowserHost() {
+   useDesktopHostedPreviewSessions(primaryEnvironmentId);
+   const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
+ 
+-  if (!isElectron) return null;
++  if (!isPreviewSupportedInRuntime()) return null;
+   return (
+     <div className="contents" data-electron-browser-host>
+       {sessions.map(({ threadRef, snapshot, runtimeTabId, pictureInPicture, zoomFactor }) => {
+diff --git a/apps/web/src/browser/previewRuntime.ts b/apps/web/src/browser/previewRuntime.ts
+index c5dc4903794..92f7ce2db92 100644
+--- a/apps/web/src/browser/previewRuntime.ts
++++ b/apps/web/src/browser/previewRuntime.ts
+@@ -5,7 +5,6 @@ import type { PreviewRuntime, PreviewSessionSnapshot } from "@t3tools/contracts/
+ import * as Atom from "effect/reactivity/Atom";
+ 
+ import { environmentCatalog } from "~/connection/catalog";
+-import { isElectron } from "~/env";
+ import { isPreviewSupportedInRuntime } from "~/previewStateStore";
+ import { appAtomRegistry } from "~/rpc/atomRegistry";
+ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+@@ -72,7 +71,7 @@ export function rendersServerTabNatively(
+   snapshot: Pick<PreviewSessionSnapshot, "runtime" | "headless"> | null | undefined,
+ ): boolean {
+   return (
+-    isElectron &&
++    isPreviewSupportedInRuntime() &&
+     snapshot?.runtime === "server" &&
+     !snapshot.headless &&
+     primaryEnvironmentId !== null &&
+diff --git a/apps/web/src/clientPersistenceStorage.ts b/apps/web/src/clientPersistenceStorage.ts
+index 89a0929cd34..72cad5129bc 100644
+--- a/apps/web/src/clientPersistenceStorage.ts
++++ b/apps/web/src/clientPersistenceStorage.ts
+@@ -25,8 +25,21 @@ export function writeBrowserClientSettings(settings: ClientSettings): void {
+   setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
+ }
+ 
+-/** Storage events fire only for other tabs' writes; a null key means storage was cleared. */
+-export function subscribeBrowserClientSettingsWrites(onChange: () => void): () => void {
++// The desktop app keeps settings in a file, whose writes fire no storage event in its other windows.
++const desktopSettingsChannel =
++  typeof BroadcastChannel === "undefined"
++    ? undefined
++    : new BroadcastChannel(CLIENT_SETTINGS_STORAGE_KEY);
++
++export function announceDesktopClientSettingsWrite(): void {
++  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
++  desktopSettingsChannel?.postMessage(null);
++}
++
++/**
++ * Reports writes from other tabs and windows only. A null storage key means storage was cleared.
++ */
++export function subscribeOtherWindowClientSettingsWrites(onChange: () => void): () => void {
+   if (!hasWindow()) {
+     return () => undefined;
+   }
+@@ -37,5 +50,9 @@ export function subscribeBrowserClientSettingsWrites(onChange: () => void): () =
+   };
+   const target = window;
+   target.addEventListener("storage", handleStorage);
+-  return () => target.removeEventListener("storage", handleStorage);
++  desktopSettingsChannel?.addEventListener("message", onChange);
++  return () => {
++    target.removeEventListener("storage", handleStorage);
++    desktopSettingsChannel?.removeEventListener("message", onChange);
++  };
+ }
+diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
+index 7ed2ad47c84..5cebdbcdbb2 100644
+--- a/apps/web/src/components/CommandPalette.tsx
++++ b/apps/web/src/components/CommandPalette.tsx
+@@ -1607,6 +1607,17 @@ function OpenCommandPaletteDialog(props: {
+   }
+ 
+   const desktopBridge = window.desktopBridge;
++  if (desktopBridge?.openWindow) {
++    const { openWindow } = desktopBridge;
++    actionItems.push({
++      kind: "action",
++      value: "action:new-window",
++      searchTerms: ["new window", "open window", "another window", "second window"],
++      title: gt`New window`,
++      icon: <AppWindowIcon className={ITEM_ICON_CLASS} />,
++      run: () => openWindow(),
++    });
++  }
+   if (desktopBridge?.chooseCustomFrontend && desktopBridge.restoreBundledFrontend) {
+     const { chooseCustomFrontend, restoreBundledFrontend } = desktopBridge;
+     actionItems.push({
+diff --git a/apps/web/src/components/desktop/SnapShotCoordinator.tsx b/apps/web/src/components/desktop/SnapShotCoordinator.tsx
+index 661d8fe3204..5f7227d9f37 100644
+--- a/apps/web/src/components/desktop/SnapShotCoordinator.tsx
++++ b/apps/web/src/components/desktop/SnapShotCoordinator.tsx
+@@ -624,7 +624,9 @@ export function SnapShotCoordinator() {
+     setLastRouteTarget(currentTarget);
+   }
+   const enabled = useClientSettings((settings) => settings.snapShotEnabled);
+-  return enabled && getDesktopSnapShotBridge() !== undefined ? (
++  const bridge = getDesktopSnapShotBridge();
++  // One window delivers each capture, and the desktop app announces captures to the main one.
++  return enabled && bridge !== undefined && bridge.extraWindow !== true ? (
+     <Active lastRouteTarget={lastRouteTarget} state={state} />
+   ) : null;
+ }
+diff --git a/apps/web/src/components/preview/PreviewView.tsx b/apps/web/src/components/preview/PreviewView.tsx
+index 64517a96b66..bbcb0cf67b6 100644
+--- a/apps/web/src/components/preview/PreviewView.tsx
++++ b/apps/web/src/components/preview/PreviewView.tsx
+@@ -1206,7 +1206,11 @@ export function PreviewView({
+           ) : (
+             <div className="flex h-full items-center justify-center p-8 text-center">
+               <p className="max-w-sm text-sm text-muted-foreground">
+-                <T>This tab is open in the T3 Code desktop app.</T>
++                {window.desktopBridge?.extraWindow === true ? (
++                  <T>This tab is open in the main window.</T>
++                ) : (
++                  <T>This tab is open in the T3 Code desktop app.</T>
++                )}
+               </p>
+             </div>
+           )
+diff --git a/apps/web/src/components/preview/usePreviewSession.ts b/apps/web/src/components/preview/usePreviewSession.ts
+index 2fef90d0c0f..22aa263c577 100644
+--- a/apps/web/src/components/preview/usePreviewSession.ts
++++ b/apps/web/src/components/preview/usePreviewSession.ts
+@@ -16,8 +16,8 @@ import {
+   previewStateAtom,
+   readThreadPreviewState,
+   reconcilePreviewServerSessions,
++  isPreviewSupportedInRuntime,
+ } from "~/previewStateStore";
+-import { isElectron } from "~/env";
+ import { previewEnvironment } from "~/state/preview";
+ 
+ class PreviewSessionThreadKeyParseError extends Schema.TaggedError<PreviewSessionThreadKeyParseError>()(
+@@ -158,7 +158,7 @@ const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId)
+ 
+ export function useDesktopHostedPreviewSessions(environmentId: EnvironmentId | null): void {
+   useAtomValue(
+-    isElectron && environmentId !== null
++    isPreviewSupportedInRuntime() && environmentId !== null
+       ? desktopHostedPreviewSyncAtom(environmentId)
+       : inactiveAtom,
+   );
+diff --git a/apps/web/src/hooks/useSettings.ts b/apps/web/src/hooks/useSettings.ts
+index efddd7b97b7..2b766394610 100644
+--- a/apps/web/src/hooks/useSettings.ts
++++ b/apps/web/src/hooks/useSettings.ts
+@@ -26,7 +26,7 @@ import {
+   squashAtomCommandFailure,
+ } from "@t3tools/client-runtime/state/runtime";
+ import { ensureLocalApi } from "~/localApi";
+-import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
++import { subscribeOtherWindowClientSettingsWrites } from "~/clientPersistenceStorage";
+ import {
+   getThemeDefinition,
+   getThemePreviewSidebarArtwork,
+@@ -145,7 +145,7 @@ async function hydrateClientSettings(): Promise<void> {
+       if (persistedSettings) {
+         replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+       }
+-      unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
++      unsubscribeOtherTabClientSettings ??= subscribeOtherWindowClientSettingsWrites(
+         refreshClientSettingsFromOtherTab,
+       );
+       setClientSettingsHydrationStatus("ready");
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index ea9f77db4d1..97f5932537f 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -3176,6 +3176,7 @@
+   "571ffaa4bc0b1432": "Neuer Thread ohne Projekt",
+   "9a9813c9ac981d18": "Ein Issue einordnen",
+   "e11e974339bb75ad": "Ein Agent untersucht ein Problem mit T3 Code und hilft beim Erstellen eines Issues",
++  "957eba58a87e9277": "Neues Fenster",
+   "f6386ab1adfc0f0a": "Im aktuellen Thread suchen",
+   "0a11016604287688": "Auf der Seite im Browser suchen",
+   "1e4799a24780496c": "Prompt-Link kopieren",
+@@ -7248,6 +7249,7 @@
+   "b0a1af4e89b4e8f3": "Das ausgewählte Element konnte nicht erfasst werden",
+   "41ac21fdaa637d6d": "Die Anmerkung wurde ohne Screenshot behalten.",
+   "9549a160004549ab": "Die Seite wurde nicht geladen. Auswählen ist erst möglich, wenn die Seite gerendert ist",
++  "ee1a1ee203540954": "Dieser Tab ist im Hauptfenster geöffnet.",
+   "770d6036de8dbcb7": "Dieser Tab ist in der T3-Code-Desktop-App geöffnet.",
+   "f106196e1bc1a00a": "Vorschau kann nicht ausgelagert werden",
+   "0e3e43dd1a4b9723": "Schwebende Browservorschau",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index a60b009ba14..dae32153b91 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -2580,6 +2580,7 @@
+   "571ffaa4bc0b1432": "New thread without a project",
+   "9a9813c9ac981d18": "Triage an issue",
+   "e11e974339bb75ad": "An agent investigates a T3 Code problem and helps file an issue",
++  "957eba58a87e9277": "New window",
+   "f6386ab1adfc0f0a": "Find in current thread",
+   "0a11016604287688": "Find on page in browser",
+   "1e4799a24780496c": "Copy prompt link",
+@@ -6548,6 +6549,7 @@
+   "b0a1af4e89b4e8f3": "Could not capture the picked element",
+   "41ac21fdaa637d6d": "The annotation was kept without the screenshot.",
+   "9549a160004549ab": "Page didn't load. Pick is unavailable until the page renders",
++  "ee1a1ee203540954": "This tab is open in the main window.",
+   "770d6036de8dbcb7": "This tab is open in the T3 Code desktop app.",
+   "f106196e1bc1a00a": "Unable to pop out preview",
+   "0e3e43dd1a4b9723": "Floating browser preview",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 6e13615fe1c..effe2a9b7fe 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -3062,6 +3062,7 @@
+   "571ffaa4bc0b1432": "Nuevo hilo sin proyecto",
+   "9a9813c9ac981d18": "Analizar un problema",
+   "e11e974339bb75ad": "Un agente investiga un problema de T3 Code y te ayuda a abrir una issue",
++  "957eba58a87e9277": "Nueva ventana",
+   "f6386ab1adfc0f0a": "Buscar en el hilo actual",
+   "0a11016604287688": "Buscar en la página del navegador",
+   "1e4799a24780496c": "Copiar enlace del prompt",
+@@ -7056,6 +7057,7 @@
+   "b0a1af4e89b4e8f3": "No se pudo capturar el elemento seleccionado",
+   "41ac21fdaa637d6d": "La anotación se conservó sin la captura de pantalla.",
+   "9549a160004549ab": "La página no se cargó. Seleccionar no está disponible hasta que se renderice",
++  "ee1a1ee203540954": "Esta pestaña está abierta en la ventana principal.",
+   "770d6036de8dbcb7": "Esta pestaña está abierta en la app de escritorio de T3 Code.",
+   "f106196e1bc1a00a": "No se puede separar la vista previa",
+   "0e3e43dd1a4b9723": "Vista previa flotante del navegador",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index f02b87b8c88..7083be57588 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -3088,6 +3088,7 @@
+   "571ffaa4bc0b1432": "Nouveau fil sans projet",
+   "9a9813c9ac981d18": "Trier un ticket",
+   "e11e974339bb75ad": "Un agent examine un problème de T3 Code et vous aide à ouvrir un ticket",
++  "957eba58a87e9277": "Nouvelle fenêtre",
+   "f6386ab1adfc0f0a": "Rechercher dans le fil actuel",
+   "0a11016604287688": "Rechercher dans la page du navigateur",
+   "1e4799a24780496c": "Copier le lien du prompt",
+@@ -7097,6 +7098,7 @@
+   "b0a1af4e89b4e8f3": "Impossible de capturer l’élément sélectionné",
+   "41ac21fdaa637d6d": "L’annotation a été conservée sans la capture d’écran.",
+   "9549a160004549ab": "La page ne s’est pas chargée. La sélection est indisponible tant que la page n’est pas affichée",
++  "ee1a1ee203540954": "Cet onglet est ouvert dans la fenêtre principale.",
+   "770d6036de8dbcb7": "Cet onglet est ouvert dans l’app desktop T3 Code.",
+   "f106196e1bc1a00a": "Impossible de détacher l’aperçu",
+   "0e3e43dd1a4b9723": "Aperçu flottant du navigateur",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 385b01cbfb0..dc8ade551b4 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -3102,6 +3102,7 @@
+   "571ffaa4bc0b1432": "プロジェクトなしで新しいスレッド",
+   "9a9813c9ac981d18": "問題をトリアージ",
+   "e11e974339bb75ad": "エージェントが T3 Code の問題を調査し、Issue の作成を手伝います",
++  "957eba58a87e9277": "新規ウィンドウ",
+   "f6386ab1adfc0f0a": "現在のスレッド内を検索",
+   "0a11016604287688": "ブラウザーでページ内を検索",
+   "1e4799a24780496c": "プロンプトのリンクをコピー",
+@@ -7126,6 +7127,7 @@
+   "b0a1af4e89b4e8f3": "選択した要素をキャプチャできませんでした",
+   "41ac21fdaa637d6d": "注釈はスクリーンショットなしで保持されました。",
+   "9549a160004549ab": "ページが読み込まれませんでした。ページが表示されるまで要素の選択は利用できません",
++  "ee1a1ee203540954": "このタブはメインウィンドウで開いています。",
+   "770d6036de8dbcb7": "このタブは T3 Code デスクトップアプリで開いています。",
+   "f106196e1bc1a00a": "プレビューをポップアウトできません",
+   "0e3e43dd1a4b9723": "フローティングのブラウザープレビュー",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 8e65811c94b..ac27fdb083d 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -2410,6 +2410,7 @@
+   "571ffaa4bc0b1432": "프로젝트 없이 새 스레드",
+   "9a9813c9ac981d18": "이슈 분류",
+   "e11e974339bb75ad": "에이전트가 T3 Code 문제를 조사하고 이슈 작성을 돕습니다",
++  "957eba58a87e9277": "새 창",
+   "f6386ab1adfc0f0a": "현재 스레드에서 찾기",
+   "0a11016604287688": "브라우저 페이지에서 찾기",
+   "1e4799a24780496c": "프롬프트 링크 복사",
+@@ -6347,6 +6348,7 @@
+   "b0a1af4e89b4e8f3": "선택한 요소를 캡처할 수 없습니다",
+   "41ac21fdaa637d6d": "주석은 스크린샷 없이 유지되었습니다.",
+   "9549a160004549ab": "페이지가 로드되지 않았습니다. 페이지가 렌더링될 때까지 선택할 수 없습니다",
++  "ee1a1ee203540954": "이 탭은 메인 창에서 열려 있습니다.",
+   "770d6036de8dbcb7": "이 탭은 T3 Code 데스크톱 앱에서 열려 있습니다.",
+   "f106196e1bc1a00a": "미리 보기를 분리할 수 없습니다",
+   "0e3e43dd1a4b9723": "떠 있는 브라우저 미리 보기",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index 9f22717b330..899a60fa7cf 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -3528,6 +3528,7 @@
+   "571ffaa4bc0b1432": "Nowy wątek bez projektu",
+   "9a9813c9ac981d18": "Klasyfikuj zgłoszenie",
+   "e11e974339bb75ad": "Agent bada problem z T3 Code i pomaga utworzyć zgłoszenie",
++  "957eba58a87e9277": "Nowe okno",
+   "f6386ab1adfc0f0a": "Znajdź w bieżącym wątku",
+   "0a11016604287688": "Znajdź na stronie w przeglądarce",
+   "1e4799a24780496c": "Skopiuj link do promptu",
+@@ -7673,6 +7674,7 @@
+   "b0a1af4e89b4e8f3": "Nie udało się przechwycić wybranego elementu",
+   "41ac21fdaa637d6d": "Adnotacja została zachowana bez zrzutu ekranu.",
+   "9549a160004549ab": "Strona się nie wczytała. Wybieranie jest niedostępne do czasu wyrenderowania strony",
++  "ee1a1ee203540954": "Ta karta jest otwarta w głównym oknie.",
+   "770d6036de8dbcb7": "Ta karta jest otwarta w aplikacji komputerowej T3 Code.",
+   "f106196e1bc1a00a": "Nie udało się odpiąć podglądu",
+   "0e3e43dd1a4b9723": "Pływający podgląd przeglądarki",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 5767e0d1eb5..645096a415f 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -3026,6 +3026,7 @@
+   "571ffaa4bc0b1432": "Nova thread sem projeto",
+   "9a9813c9ac981d18": "Fazer a triagem de um problema",
+   "e11e974339bb75ad": "Um agente investiga um problema do T3 Code e ajuda a abrir uma issue",
++  "957eba58a87e9277": "Nova janela",
+   "f6386ab1adfc0f0a": "Localizar na thread atual",
+   "0a11016604287688": "Localizar na página do navegador",
+   "1e4799a24780496c": "Copiar link do prompt",
+@@ -7016,6 +7017,7 @@
+   "b0a1af4e89b4e8f3": "Não foi possível capturar o elemento escolhido",
+   "41ac21fdaa637d6d": "A anotação foi mantida sem a captura de tela.",
+   "9549a160004549ab": "A página não carregou. Escolher elementos fica indisponível até a página renderizar",
++  "ee1a1ee203540954": "Esta aba está aberta na janela principal.",
+   "770d6036de8dbcb7": "Esta aba está aberta no app para desktop do T3 Code.",
+   "f106196e1bc1a00a": "Não foi possível destacar a pré-visualização",
+   "0e3e43dd1a4b9723": "Pré-visualização flutuante do navegador",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index c596cd680c3..52e24233c6a 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -3314,6 +3314,7 @@
+   "571ffaa4bc0b1432": "Новый тред без проекта",
+   "9a9813c9ac981d18": "Разобрать проблему",
+   "e11e974339bb75ad": "Агент изучит проблему с T3 Code и поможет создать issue",
++  "957eba58a87e9277": "Новое окно",
+   "f6386ab1adfc0f0a": "Найти в текущем треде",
+   "0a11016604287688": "Найти на странице в браузере",
+   "1e4799a24780496c": "Копировать ссылку на промпт",
+@@ -7519,6 +7520,7 @@
+   "b0a1af4e89b4e8f3": "Не удалось снять выбранный элемент",
+   "41ac21fdaa637d6d": "Аннотация сохранена без скриншота.",
+   "9549a160004549ab": "Страница не загрузилась. Выбор недоступен, пока страница не отрисуется",
++  "ee1a1ee203540954": "Эта вкладка открыта в главном окне.",
+   "770d6036de8dbcb7": "Эта вкладка открыта в десктопном приложении T3 Code.",
+   "f106196e1bc1a00a": "Не удалось вынести предпросмотр",
+   "0e3e43dd1a4b9723": "Плавающий предпросмотр браузера",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index b3bc9ed92c5..2f104f9fc6d 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -2832,6 +2832,7 @@
+   "571ffaa4bc0b1432": "Ny tråd utan projekt",
+   "9a9813c9ac981d18": "Triagera ett ärende",
+   "e11e974339bb75ad": "En agent undersöker ett problem i T3 Code och hjälper till att skapa ett ärende",
++  "957eba58a87e9277": "Nytt fönster",
+   "f6386ab1adfc0f0a": "Sök i aktuell tråd",
+   "0a11016604287688": "Sök på sidan i webbläsaren",
+   "1e4799a24780496c": "Kopiera promptlänk",
+@@ -6811,6 +6812,7 @@
+   "b0a1af4e89b4e8f3": "Kunde inte fånga det valda elementet",
+   "41ac21fdaa637d6d": "Anteckningen behölls utan skärmbilden.",
+   "9549a160004549ab": "Sidan lästes inte in. Välj är inte tillgängligt förrän sidan har renderats",
++  "ee1a1ee203540954": "Den här fliken är öppen i huvudfönstret.",
+   "770d6036de8dbcb7": "Den här fliken är öppen i skrivbordsappen T3 Code.",
+   "f106196e1bc1a00a": "Det gick inte att bryta ut förhandsvisningen",
+   "0e3e43dd1a4b9723": "Svävande webbläsarförhandsvisning",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 001a806e630..7b21a74ed5f 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -2207,6 +2207,7 @@
+   "571ffaa4bc0b1432": "不关联项目新建会话",
+   "9a9813c9ac981d18": "排查 issue",
+   "e11e974339bb75ad": "由智能体排查 T3 Code 的问题并协助提交 issue",
++  "957eba58a87e9277": "新建窗口",
+   "f6386ab1adfc0f0a": "在当前会话中查找",
+   "0a11016604287688": "在浏览器页面中查找",
+   "1e4799a24780496c": "复制提示词链接",
+@@ -6140,6 +6141,7 @@
+   "b0a1af4e89b4e8f3": "无法截取所选元素",
+   "41ac21fdaa637d6d": "标注已保留，但不含截图。",
+   "9549a160004549ab": "页面未加载。在页面渲染前无法选取元素",
++  "ee1a1ee203540954": "此标签页已在主窗口中打开。",
+   "770d6036de8dbcb7": "此标签页已在 T3 Code 桌面应用中打开。",
+   "f106196e1bc1a00a": "无法弹出预览",
+   "0e3e43dd1a4b9723": "悬浮浏览器预览",
+diff --git a/apps/web/src/localApi.ts b/apps/web/src/localApi.ts
+index e08491800bc..478a1dad79a 100644
+--- a/apps/web/src/localApi.ts
++++ b/apps/web/src/localApi.ts
+@@ -9,7 +9,11 @@ import { getMessages, msg } from "gt-react";
+ import { isWebUrl } from "@t3tools/shared/url";
+ import { requestConfirmDialog } from "./confirmDialog";
+ import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
+-import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
++import {
++  announceDesktopClientSettingsWrite,
++  readBrowserClientSettings,
++  writeBrowserClientSettings,
++} from "./clientPersistenceStorage";
+ 
+ let cachedApi: LocalApi | undefined;
+ 
+@@ -81,7 +85,9 @@ export function createLocalApi(): LocalApi {
+       },
+       setClientSettings: async (settings) => {
+         if (window.desktopBridge) {
+-          return window.desktopBridge.setClientSettings(settings);
++          await window.desktopBridge.setClientSettings(settings);
++          announceDesktopClientSettingsWrite();
++          return;
+         }
+         writeBrowserClientSettings(settings);
+       },
+diff --git a/apps/web/src/state/portForwards.ts b/apps/web/src/state/portForwards.ts
+index b4a8ee9be7c..bd99ab20396 100644
+--- a/apps/web/src/state/portForwards.ts
++++ b/apps/web/src/state/portForwards.ts
+@@ -26,14 +26,17 @@ import { environmentSession } from "./session";
+ 
+ const EMPTY_FORWARDS: ReadonlyArray<DesktopPortForward> = [];
+ 
+-const previewBridge = () =>
+-  typeof window === "undefined" ? undefined : window.desktopBridge?.preview;
++// Older desktop apps expose these only on the preview bridge.
++const portForwardBridge = () =>
++  typeof window === "undefined"
++    ? undefined
++    : (window.desktopBridge?.portForwards ?? window.desktopBridge?.preview);
+ 
+ /** Ports of other environments the desktop app forwards to this machine; empty elsewhere. */
+ const portForwardsAtom = Atom.make(
+   Stream.callback<ReadonlyArray<DesktopPortForward>>((queue) =>
+     Effect.gen(function* () {
+-      const bridge = previewBridge();
++      const bridge = portForwardBridge();
+       if (!bridge) return yield* Effect.never;
+       let changed = false;
+       yield* Effect.acquireRelease(
+@@ -62,7 +65,7 @@ export const canForwardPorts = (environment: {
+   readonly entry: { readonly target: ConnectionTarget };
+   readonly serverConfig: Parameters<typeof allowsPreviewTunnel>[0] | null;
+ }): boolean =>
+-  previewBridge() !== undefined &&
++  portForwardBridge() !== undefined &&
+   tunnelsEnvironmentLoopback(environment.entry.target) &&
+   environment.serverConfig !== null &&
+   allowsPreviewTunnel(environment.serverConfig);
+@@ -100,7 +103,7 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
+       get(environmentSession.transportSessionAtom(environmentId)),
+       () => Option.none(),
+     );
+-    const bridge = previewBridge();
++    const bridge = portForwardBridge();
+     if (Option.isNone(connection) || bridge === undefined) return Effect.never;
+     return Effect.tryPromise({
+       try: () => bridge.sharesLoopback(environmentId),
+@@ -148,7 +151,7 @@ export const findPortForward = (
+   );
+ 
+ export function forwardPort(environmentId: EnvironmentId, remotePort: number, m: M) {
+-  const bridge = previewBridge();
++  const bridge = portForwardBridge();
+   if (!bridge)
+     return Promise.reject(translatableError(msg("Port forwarding needs the desktop app.")));
+   return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
+@@ -168,7 +171,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number, m:
+ }
+ 
+ export function stopPortForward(environmentId: EnvironmentId, remotePort: number) {
+-  return previewBridge()?.stopPortForward(environmentId, remotePort) ?? Promise.resolve();
++  return portForwardBridge()?.stopPortForward(environmentId, remotePort) ?? Promise.resolve();
+ }
+ 
+ /** `url` with its host and port moved to the forward's end on this machine. */
+diff --git a/apps/web/src/threadPopoutStore.ts b/apps/web/src/threadPopoutStore.ts
+index d99bf020334..0dfc8e9505a 100644
+--- a/apps/web/src/threadPopoutStore.ts
++++ b/apps/web/src/threadPopoutStore.ts
+@@ -50,8 +50,10 @@ export interface ThreadPopoutCitation {
+ export const threadPopoutsSupported = isElectron;
+ 
+ // `window.open` reuses a window that has the same name, and a closing window keeps its name for a
+-// moment. A fresh name for each pop-out always makes a new window.
+-let openedPopouts = 0;
++// moment. The desktop app also finds a pop-out by name across all of its windows, so each one is
++// unique beyond this page.
++// oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Pop-outs open from plain browser code, outside any Effect.
++const newPopoutName = () => `t3-thread-popout:${crypto.randomUUID()}`;
+ 
+ function findThreadPopout(threadRef: ScopedThreadRef): ThreadPopout | undefined {
+   const key = scopedThreadKey(threadRef);
+@@ -283,8 +285,7 @@ export async function openThreadPopout(
+   };
+   cancelPendingOpens.add(cancel);
+   try {
+-    openedPopouts += 1;
+-    const name = `t3-thread-popout:${openedPopouts}`;
++    const name = newPopoutName();
+     await window.desktopBridge?.allowThreadPopout(name);
+     if (cancelled) return true;
+     const child = window.open("about:blank", name, "popup");
+diff --git a/docs/internals/10_web-ui.md b/docs/internals/10_web-ui.md
+index 29bf729e566..e143fb20c0f 100644
+--- a/docs/internals/10_web-ui.md
++++ b/docs/internals/10_web-ui.md
+@@ -147,6 +147,23 @@ The code runs in one window and the nodes live in another, so:
+   webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
+   back instead.
+ 
++## Extra app windows
++
++**New Window** in the desktop app opens a second client, not a pop-out: its own renderer, router and
++connections, like another browser tab. Anything two tabs can do at once, two windows can.
++
++Some native work has one host, and that is always the main window: browser webviews, web links, app
++activation, captures and notifications. An extra window's bridge leaves out `preview`, `webLinks`
++and `appActivation`, so the web code takes the same path as in a browser. Test for the bridge
++member, not `isElectron`, when code needs one of them.
++
++Nothing moves those jobs to another window. Webviews are destroyed when they move, and a second host
++would take over the first one's tabs. So the main window hides when it is closed before the extra
++windows, and closes with the last of them.
++
++Desktop IPC acts on the window that sent it. In the main process, use `recentAppWindow` for what
++follows the user, such as menu commands and prompts, and `main` for what only the main window hosts.
++
+ ## React Compiler
+ 
+ The compiler memoizes a component or hook only when it can prove the code follows React's rules.
+diff --git a/docs/user/thread-sidebar.md b/docs/user/thread-sidebar.md
+index 0fc8a250e78..d029c979635 100644
+--- a/docs/user/thread-sidebar.md
++++ b/docs/user/thread-sidebar.md
+@@ -144,7 +144,16 @@ In the desktop app, enable **Settings → Labs → Thread pop-out windows**. The
+ - When you follow a link to another thread from a pop-out, its own window comes forward if it has one. Otherwise, the thread opens in the main window. A quote takes you to the quoted text in the window that shows it.
+ - New threads, Settings, and the command palette open in the main window. The pop-out stays open.
+ - A browser tab that the desktop app hosts stays in the main window. Its tab in the pop-out offers **Return to main window to view browser**. Side chats and other threads opened as right-panel tabs show again when the thread returns.
+-- Pop-outs close with the main window.
++- Pop-outs close with the window they were opened from.
++
++## Work in several windows
++
++In the desktop app, choose **File → New Window**, or run **New window** from the command palette. On Windows and Linux, press **Alt** to show the menu. Each window has its own thread list, open thread, and panels, so you can work on different projects side by side. On the web, open T3 Code in another browser tab or window instead.
++
++- All windows share your threads, drafts, settings, and connections.
++- Notifications, captures, and links from other apps go to the main window, which is the one that opened first. If you close it while others are open, it keeps handling these in the background. **New Window** brings it back.
++- Browser tabs hosted by the main window stay there. Other windows show tabs that run on the environment, as the web app does.
++- Quitting closes every window. The next launch opens one.
+ 
+ ## Side chats
+ 
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index add08efd3b5..16ee79f1c11 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -1138,6 +1138,10 @@ export interface DesktopBridge {
+   onTrackpadScrollEnd: (listener: () => void) => () => void;
+   /** Chromium can hold a `localStorage` write in memory for up to a minute; this commits it to disk. */
+   flushLocalStorage?: () => Promise<void>;
++  /** Opens another window of the app. Older desktop apps lack it. */
++  openWindow?: () => Promise<void>;
++  /** True in windows opened after the main one, which leave app-wide work to it. */
++  extraWindow?: boolean;
+   /**
+    * Renderer `window.focus()` cannot raise an Electron window, and on Wayland
+    * only the main process can spend a notification click's activation token.
+@@ -1276,16 +1280,19 @@ export interface DesktopBridge {
+     uninstall: () => Promise<DesktopCliCommandState>;
+     addToPath: () => Promise<DesktopCliCommandState>;
+   };
+-  webLinks: {
++  /** Missing in an extra window: the main window handles these for every window. */
++  webLinks?: {
+     setReady: (ready: boolean) => Promise<void>;
+     onOpen: (listener: (url: string) => void) => () => void;
+   };
+-  appActivation: {
++  appActivation?: {
+     setReady: (ready: boolean) => Promise<void>;
+     complete: (response: DesktopAppActivationResponse) => Promise<void>;
+     onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
+   };
+-  preview: DesktopPreviewBridge;
++  /** Missing in an extra window, which shows browser tabs the way a web client does. */
++  preview?: DesktopPreviewBridge;
++  portForwards?: DesktopPortForwardBridge;
+   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
+   appleSpeech?: {
+     supportedLocales: () => Promise<readonly string[]>;
+@@ -1370,7 +1377,17 @@ export const DesktopPreviewPickElementInputSchema = Schema.Struct({
+   voice: Schema.optional(DesktopPreviewAnnotationVoiceConfigSchema),
+ });
+ 
+-export interface DesktopPreviewBridge {
++export interface DesktopPortForwardBridge {
++  /** Forwards an environment's loopback port to this machine until stopped or the app quits. */
++  forwardPort: (environmentId: EnvironmentId, remotePort: number) => Promise<DesktopPortForward>;
++  stopPortForward: (environmentId: EnvironmentId, remotePort: number) => Promise<void>;
++  listPortForwards: () => Promise<ReadonlyArray<DesktopPortForward>>;
++  /** Whether the environment runs on this machine, where its ports need no forward. */
++  sharesLoopback: (environmentId: EnvironmentId) => Promise<boolean>;
++  onPortForwards: (listener: (forwards: ReadonlyArray<DesktopPortForward>) => void) => () => void;
++}
++
++export interface DesktopPreviewBridge extends DesktopPortForwardBridge {
+   setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) => Promise<void>;
+   createTab: (tabId: string, defaults?: DesktopPreviewTabDefaults) => Promise<void>;
+   closeTab: (tabId: string) => Promise<void>;
+@@ -1412,13 +1429,6 @@ export interface DesktopPreviewBridge {
+     listener: (request: DesktopPreviewTunnelAccessRequest) => void,
+   ) => () => void;
+   resolveTunnelAccess: (requestId: string, url: string | null) => Promise<void>;
+-  /** Forwards an environment's loopback port to this machine until stopped or the app quits. */
+-  forwardPort: (environmentId: EnvironmentId, remotePort: number) => Promise<DesktopPortForward>;
+-  stopPortForward: (environmentId: EnvironmentId, remotePort: number) => Promise<void>;
+-  listPortForwards: () => Promise<ReadonlyArray<DesktopPortForward>>;
+-  /** Whether the environment runs on this machine, where its ports need no forward. */
+-  sharesLoopback: (environmentId: EnvironmentId) => Promise<boolean>;
+-  onPortForwards: (listener: (forwards: ReadonlyArray<DesktopPortForward>) => void) => () => void;
+   listBrowserImportSources: () => Promise<ReadonlyArray<BrowserImportSource>>;
+   importBrowserCookies: (input: {
+     readonly environmentId: EnvironmentId;

@@ -1,0 +1,105 @@
+diff --git a/apps/desktop/package.json b/apps/desktop/package.json
+index 74db43a5163..dd87e38cf93 100644
+--- a/apps/desktop/package.json
++++ b/apps/desktop/package.json
+@@ -44,5 +44,5 @@
+     "tailwindcss": "^4.0.0",
+     "vite-plus": "catalog:"
+   },
+-  "productName": "T3 Code (Beta)"
++  "productName": "T3 Code Multi-Window"
+ }
+diff --git a/apps/desktop/src/app/DesktopConfig.ts b/apps/desktop/src/app/DesktopConfig.ts
+index 642ba151207..e88296c912e 100644
+--- a/apps/desktop/src/app/DesktopConfig.ts
++++ b/apps/desktop/src/app/DesktopConfig.ts
+@@ -41,7 +41,7 @@ export const DesktopConfig = Config.all({
+   appDataDirectory: trimmedString("APPDATA"),
+   xdgConfigHome: xdgBaseDirectory("XDG_CONFIG_HOME"),
+   xdgDataHome: xdgBaseDirectory("XDG_DATA_HOME"),
+-  t3Home: trimmedString("T3CODE_HOME"),
++  t3Home: trimmedString("T3CODE_MULTI_WINDOW_HOME"),
+   devServerUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option),
+   /** Development only: its own profile, so side-by-side dev windows don't share one or its lock. */
+   userDataDirectoryOverride: trimmedString("T3CODE_DESKTOP_USER_DATA_DIR"),
+diff --git a/apps/desktop/src/app/DesktopEnvironment.ts b/apps/desktop/src/app/DesktopEnvironment.ts
+index c0d84dd10a9..29487b4cddc 100644
+--- a/apps/desktop/src/app/DesktopEnvironment.ts
++++ b/apps/desktop/src/app/DesktopEnvironment.ts
+@@ -89,7 +89,7 @@ export class DesktopEnvironment extends Context.Service<
+   }
+ >()("@t3tools/desktop/app/DesktopEnvironment") {}
+ 
+-const APP_BASE_NAME = "T3 Code";
++const APP_BASE_NAME = "T3 Code Multi-Window";
+ 
+ function resolveDesktopAppStageLabel(input: {
+   readonly isDevelopment: boolean;
+diff --git a/apps/desktop/src/app/DesktopStatePaths.ts b/apps/desktop/src/app/DesktopStatePaths.ts
+index 52ba3ab23a4..6886750ab34 100644
+--- a/apps/desktop/src/app/DesktopStatePaths.ts
++++ b/apps/desktop/src/app/DesktopStatePaths.ts
+@@ -16,7 +16,7 @@ export function resolveDesktopBaseDir(input: {
+   readonly t3Home: Option.Option<string>;
+ }): string {
+   const configured = normalizeConfiguredBaseDir(input.t3Home);
+-  if (Option.isNone(configured)) return input.joinPath(input.homeDirectory, ".t3");
++  if (Option.isNone(configured)) return input.joinPath(input.homeDirectory, ".t3-multi-window");
+   const baseDir = configured.value;
+   // Same rule as the server's resolveBaseDir, or the two would keep their state in different folders.
+   if (baseDir === "~") return input.homeDirectory;
+diff --git a/apps/desktop/src/app/DesktopUserData.ts b/apps/desktop/src/app/DesktopUserData.ts
+index a96d98c69e1..b4e4bdde484 100644
+--- a/apps/desktop/src/app/DesktopUserData.ts
++++ b/apps/desktop/src/app/DesktopUserData.ts
+@@ -45,7 +45,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
+     }
+     const names = input.isDevelopment
+       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
+-      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
++      : { current: "t3code-multi-window", legacy: "T3 Code (Alpha)" };
+     const destinationPath = path.join(input.appDataDirectory, names.current);
+     const legacyPath = path.join(input.appDataDirectory, names.legacy);
+     const inspect = (resourcePath: string) =>
+diff --git a/scripts/build-desktop-artifact.ts b/scripts/build-desktop-artifact.ts
+index 381ee97c06d..0e183f6b0d3 100644
+--- a/scripts/build-desktop-artifact.ts
++++ b/scripts/build-desktop-artifact.ts
+@@ -68,7 +68,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
+ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+ 
+ const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
+-const DESKTOP_APP_ID = "com.t3tools.t3code";
++const DESKTOP_APP_ID = "local.t3code.multi-window";
+ const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
+ 
+ const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
+@@ -3106,28 +3106,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+           "T3 Code lets commands run by terminals and coding agents control other apps.",
+         NSSpeechRecognitionUsageDescription:
+           "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
+-        // macOS lists an app under Default web browser only when it opens web
+-        // pages as documents as well as http and https links (see protocols).
+-        CFBundleDocumentTypes: [
+-          {
+-            CFBundleTypeName: "Web page",
+-            CFBundleTypeRole: "Viewer",
+-            LSHandlerRank: "Alternate",
+-            LSItemContentTypes: ["public.html", "public.xhtml"],
+-          },
+-        ],
+       },
+-      protocols: [
+-        {
+-          name: "T3 Code",
+-          schemes: ["t3code", "t3code-dev"],
+-        },
+-        {
+-          name: "Web site URL",
+-          schemes: ["http", "https"],
+-          role: "Viewer",
+-        },
+-      ],
+       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+       ...(macPasskeySigning
+         ? {
