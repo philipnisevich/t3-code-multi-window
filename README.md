@@ -1,26 +1,32 @@
-# T3 Code Multi-Window
+<img src="icon/icon.png" width="128" alt="T3^2 icon: two stacked windows, the front one showing T3">
 
-An unofficial Mac build of [T3 Code](https://github.com/pingdotgg/t3code) that can open several windows at once. It installs beside the regular T3 Code app and keeps its own data. It is not made or supported by T3 Tools, Inc.
+# T3^2
+
+> **Unofficial.** T3^2 is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. For the official app, go to [t3.codes](https://t3.codes).
+
+A Mac build of [T3 Code](https://github.com/pingdotgg/t3code) that can open several windows at once. It installs beside the regular T3 Code app and keeps its own data.
 
 ## Install it with your agent
 
 Paste this into T3 Code, on the Mac you want to install it on:
 
-> Install T3 Code Multi-Window on this Mac from the private repo https://github.com/philipnisevich/t3-code-multi-window. Clone it with `gh repo clone philipnisevich/t3-code-multi-window`, then follow its AGENTS.md.
-
-You need access to this repo, and the [GitHub CLI](https://cli.github.com) signed in on that Mac (`gh auth login`).
+> Install T3^2 on this Mac from the public repo https://github.com/philipnisevich/t3-squared. Clone it with `git clone https://github.com/philipnisevich/t3-squared.git`, then follow its AGENTS.md.
 
 ## Install it yourself
 
 You need a Mac with about 12 GB free and Apple's Command Line Tools (`xcode-select --install`).
 
 ```sh
-gh repo clone philipnisevich/t3-code-multi-window
-cd t3-code-multi-window
+git clone https://github.com/philipnisevich/t3-squared.git
+cd t3-squared
 bash install.sh
 ```
 
 The script downloads T3 Code's source, applies the two patches in `patches/`, builds the app, puts it in Applications and opens it. It does not use `sudo`. If it stops, it says why, and you can run it again.
+
+## Upgrade from T3 Code Multi-Window
+
+This is the same app under a new name, and it uses the same data folders. Quit the old app and move it to the Trash before you run the installer. Because the name changed, macOS may ask for keychain access or you may need to add your saved environments again.
 
 ## Open more windows
 
@@ -39,6 +45,7 @@ The app starts empty. Connect it to the T3 server you already use, and both apps
 - T3 Connect sign-in is not included.
 - `t3code://` links still open in the regular app.
 - macOS asks for permissions such as the microphone again, because this is a separate app.
+- On macOS 26 or newer without Xcode 26, macOS may draw some sizes of the icon on a grey tile.
 - The build and install steps worked on an Apple silicon Mac. Intel Macs, and Macs without Rust (the script downloads a private copy), are untested.
 
 ## Free up space
@@ -52,7 +59,7 @@ rm -rf ~/t3-multi-window-build
 Quit the app, then run:
 
 ```sh
-rm -rf "/Applications/T3 Code Multi-Window.app" ~/.t3-multi-window "$HOME/Library/Application Support/t3code-multi-window"
+rm -rf "/Applications/T3^2.app" ~/.t3-multi-window "$HOME/Library/Application Support/t3code-multi-window"
 ```
 
-T3 Code's source is under the [MIT License](LICENSE). The T3 Code name and logo belong to T3 Tools, Inc.
+T3 Code's source is under the [MIT License](LICENSE). The T3 and T3 Code names and logos belong to T3 Tools, Inc., and the license does not cover them.

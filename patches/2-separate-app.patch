@@ -7,7 +7,7 @@ index 74db43a5163..dd87e38cf93 100644
      "vite-plus": "catalog:"
    },
 -  "productName": "T3 Code (Beta)"
-+  "productName": "T3 Code Multi-Window"
++  "productName": "T3^2"
  }
 diff --git a/apps/desktop/src/app/DesktopConfig.ts b/apps/desktop/src/app/DesktopConfig.ts
 index 642ba151207..e88296c912e 100644
@@ -31,7 +31,7 @@ index c0d84dd10a9..29487b4cddc 100644
  >()("@t3tools/desktop/app/DesktopEnvironment") {}
  
 -const APP_BASE_NAME = "T3 Code";
-+const APP_BASE_NAME = "T3 Code Multi-Window";
++const APP_BASE_NAME = "T3^2";
  
  function resolveDesktopAppStageLabel(input: {
    readonly isDevelopment: boolean;

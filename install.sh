@@ -1,17 +1,19 @@
 #!/bin/bash
-# Builds T3 Code Multi-Window (an unofficial build of T3 Code with File > New Window)
+# Builds T3^2 (an unofficial build of T3 Code with File > New Window)
 # and installs it beside the regular T3 Code app. Nothing here uses sudo.
 set -euo pipefail
 
 COMMIT=4fe0441efdaeb2ec863a45843ddb86fc5cbf0835
 REPO=https://github.com/pingdotgg/t3code.git
-PATCHES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PATCHES="$HERE/patches"
 NODE_VERSION=26.15.1
 PNPM_VERSION=12.26.0
 WORK="$HOME/t3-multi-window-build"
 SRC="$WORK/src"
-APP_NAME="T3 Code Multi-Window.app"
+APP_NAME="T3^2.app"
 DEST="/Applications/$APP_NAME"
+OLD_DEST="/Applications/T3 Code Multi-Window.app"
 
 step() { printf '\n==> %s\n' "$1"; }
 die() { printf '\nStopped: %s\n' "$1" >&2; exit 1; }
@@ -19,6 +21,8 @@ die() { printf '\nStopped: %s\n' "$1" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || die "this installer is for macOS."
 xcode-select -p >/dev/null 2>&1 || die "Apple's Command Line Tools are missing. Run: xcode-select --install"
 [ ! -e "$DEST" ] || die "$DEST already exists. Quit it and move it to the Trash, then run this again."
+# Same app ID and data folder, so the two must not run side by side.
+[ ! -e "$OLD_DEST" ] || die "$OLD_DEST is the old name of this app. Quit it and move it to the Trash, then run this again. Your data is kept."
 FREE_GB=$(df -g "$HOME" | awk 'NR==2 {print $4}')
 [ "$FREE_GB" -ge 12 ] || die "about 12 GB of free disk space is needed; you have ${FREE_GB} GB."
 
@@ -70,6 +74,18 @@ git clean -fdq
 git apply "$PATCHES/1-new-window.patch"
 # Its own name, ID and data folder, so it cannot touch the regular app's.
 git apply "$PATCHES/2-separate-app.patch"
+cp "$HERE/icon/icon.png" assets/prod/black-macos-1024.png
+# macOS 26 prefers a compiled icon, which only Xcode 26 or newer can make. Without one, use the plain icon.
+rm -rf "$WORK/icon"; mkdir "$WORK/icon"
+xcrun actool "$HERE/icon/app-icon.icon" --compile "$WORK/icon" --app-icon app-icon \
+  --output-partial-info-plist "$WORK/icon/partial.plist" --target-device mac --platform macosx \
+  --minimum-deployment-target 26.0 >"$WORK/icon/actool.log" 2>&1 || true
+if [ -s "$WORK/icon/Assets.car" ] && [ -s "$WORK/icon/app-icon.icns" ]; then
+  cp "$WORK/icon/Assets.car" assets/prod/Assets.car
+else
+  rm assets/prod/Assets.car
+  sed -i '' '/CFBundleIconName: "app-icon"/d' scripts/build-desktop-artifact.ts
+fi
 
 step "4/6 Installing dependencies"
 pnpm install --frozen-lockfile
@@ -92,4 +108,4 @@ touch "$HOME/.t3-multi-window/userdata/cli-command-first-launch"
 ditto "$BUILT" "$DEST"
 open -a "$DEST"
 
-printf '\nDone. T3 Code Multi-Window is in Applications and opening now.\nTo free up space, you can delete %s\n' "$WORK"
+printf '\nDone. T3^2 is in Applications and opening now.\nTo free up space, you can delete %s\n' "$WORK"

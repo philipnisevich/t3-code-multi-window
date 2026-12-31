@@ -1,4 +1,4 @@
-# Installing T3 Code Multi-Window
+# Installing T3^2
 
 You were asked to install this app on the user's Mac. `install.sh` does all the work; your job is to run it safely and report the result.
 
@@ -13,12 +13,12 @@ You were asked to install this app on the user's Mac. `install.sh` does all the 
 
 1. Confirm that you are on the user's Mac: `uname -s` prints `Darwin`. If not, stop and tell the user to start a thread on their Mac.
 2. Run `xcode-select -p`. If it fails, ask the user to run `xcode-select --install`, finish the dialog, and tell you when it is done.
-3. If `/Applications/T3 Code Multi-Window.app` already exists, ask the user before you replace it. Do not delete it yourself without a yes.
+3. If `/Applications/T3^2.app` or `/Applications/T3 Code Multi-Window.app` (its old name) already exists, ask the user before you replace it. Do not delete it yourself without a yes.
 4. From this repo, run `bash install.sh` as a background command and wait for it to finish. It downloads several GB. The build log is `~/t3-multi-window-build/build.log`.
 5. Check the result:
    - The script ended with `Done.`
-   - `/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "/Applications/T3 Code Multi-Window.app/Contents/Info.plist"` prints `local.t3code.multi-window`.
-   - `ps -axo pid,comm | grep "T3 Code Multi-Window.app/Contents/MacOS"` shows it running.
+   - `/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "/Applications/T3^2.app/Contents/Info.plist"` prints `local.t3code.multi-window`.
+   - `ps -axo pid,comm | grep -F "T3^2.app/Contents/MacOS"` shows it running.
 
 ## Tell the user
 
